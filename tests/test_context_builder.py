@@ -1,0 +1,118 @@
+"""上行游戏事件解析与天使之魂旁路上下文生成测试。"""
+
+import json
+import unittest
+
+from bridge.instance_registry import BotEntry, WorldSnapshot
+from bridge.protocol import DIR_C2S, MSG_EVENT, MSG_STATE_REPORT, make_envelope
+from core.context_builder import (
+    build_angelheart_context_json,
+    format_avatar_system_instruction,
+    format_temp_world_context,
+    parse_incoming_envelope,
+)
+
+
+class ContextBuilderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bot = BotEntry(
+            astrbot_id="bot_001",
+            display_name="天使一号机",
+            persona_id="fox",
+        )
+        self.snapshot = WorldSnapshot()
+
+    def test_chat_and_self_echo_suppression(self) -> None:
+        env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "chat",
+                "data": {"sender_name": "Steve", "sender_id": "steve-uuid", "text": "跟我过来"},
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env, self.snapshot, bot_player_id="angel_avatar_001")
+        self.assertTrue(parsed.should_trigger)
+        self.assertTrue(parsed.is_chat)
+        self.assertIn("Steve: 跟我过来", parsed.prompt_text)
+
+        # 自身消息不回环
+        self_env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "chat",
+                "data": {"sender_name": "天使一号机", "sender_id": "angel_avatar_001", "text": "好的"},
+            },
+            direction=DIR_C2S,
+        )
+        parsed_self = parse_incoming_envelope(
+            self.bot, self_env, self.snapshot, bot_player_id="angel_avatar_001"
+        )
+        self.assertFalse(parsed_self.should_trigger)
+
+    def test_periodic_state_does_not_trigger_llm(self) -> None:
+        env = make_envelope(
+            MSG_STATE_REPORT,
+            {
+                "kind": "pose",
+                "seq": 10,
+                "reason": "periodic",
+                "data": {"x": 12.0, "y": 64.0, "z": 5.0, "dim": "minecraft:overworld"},
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
+        self.assertFalse(parsed.should_trigger)
+        self.assertEqual(self.snapshot.pose["x"], 12.0)
+
+    def test_angelheart_context_schema_for_angel_memory(self) -> None:
+        env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "damage",
+                "data": {"source": "skeleton", "amount": 4.0, "health_after": 16.0},
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
+        self.assertTrue(parsed.should_trigger)
+
+        ctx_raw = build_angelheart_context_json(self.bot, parsed, self.snapshot, ts_sec=1750000000.0)
+        ctx = json.loads(ctx_raw)
+        self.assertIn("chat_records", ctx)
+        self.assertIn("secretary_decision", ctx)
+        self.assertTrue(ctx["secretary_decision"]["should_reply"])
+        self.assertEqual(ctx["secretary_decision"]["topic"], "Minecraft:damage")
+        self.assertIn("skeleton", format_temp_world_context(self.snapshot, self.bot))
+
+    def test_sight_player_event_formatting(self) -> None:
+        env = make_envelope(
+            MSG_EVENT,
+            {"event": "sight_player", "data": {"players": ["Alice", "Bob"]}},
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
+        self.assertTrue(parsed.should_trigger)
+        self.assertFalse(parsed.is_high_priority)
+        self.assertIn("Alice, Bob", parsed.prompt_text)
+
+    def test_capabilities_in_system_prompt_not_temp_context(self) -> None:
+        self.snapshot.apply_state_report(
+            "capabilities",
+            {"capabilities": [{"name": "move", "description": "移动", "channel": "LOCOMOTION", "parameters": {}}]},
+            seq=1,
+        )
+        temp_ctx = format_temp_world_context(self.snapshot, self.bot)
+        self.assertNotIn("[当前假人已启用能力", temp_ctx)
+
+        sys_prompt = format_avatar_system_instruction(
+            self.bot,
+            60,
+            capabilities_text=self.snapshot.format_capabilities_prompt(),
+        )
+        self.assertIn("[当前假人已启用能力", sys_prompt)
+        self.assertIn("move [LOCOMOTION]", sys_prompt)
+
+
+if __name__ == "__main__":
+    unittest.main()

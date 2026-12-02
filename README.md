@@ -1,13 +1,151 @@
 # 天使化身兼容插件（Angel Avatar Plugin）
 
-为 Minecraft 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件，负责游戏状态上行、动作决策与假人控制。模组侧设计见 `sis-shen/angel-avatar`。
+为 Minecraft NeoForge 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件（`astrbot_plugin_angel_avatar`），负责维护与模组间的 WebSocket 长连接、接收游戏状态/事件、接入 AstrBot 人格与「天使之魂」（`astrbot_plugin_angel_memory`）长期记忆体系，并通过统一的 `mc_action` 工具下发顺序动作链与定时任务。
 
-状态：筹备中。
+> 本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
 
-## 文档
+---
 
-- [天使之心联动机制调查](docs/天使之心联动机制调查.md)：astrbot_plugin_angel_heart 与 astrbot_plugin_angel_memory 的联动契约与复用建议
+## 核心特性
 
-## 许可
+1. **WebSocket 长连接与首帧鉴权**
+   - 默认监听 `0.0.0.0:6199`，**根路径 `/`**。
+   - **首帧 `auth` 鉴权**：不在 HTTP Header 中传递 `Authorization`，而是在建立 WS 后第一帧发送 `type="auth"` JSON 信封校验 `token` 与 `astrbot_id`。
+2. **多假人接入与配置面板唯一事实源**
+   - 单插件实例支持同时接入多个 Minecraft 假人。
+   - 插件在加载与配置保存时自动扫描 AstrBot 可用人格/机器人，生成默认 `astrbot_id` 并输出到配置面板 `available_astrbot_bots` 与 `bots` 列表中。
+   - 用户可在插件配置面板自行修改每个假人的 `astrbot_id`、显示名与绑定人格；**配置面板中的 `astrbot_id` 即为插件与模组双方的唯一事实源**，未登记或已停用的 `astrbot_id` 将被拒绝接入。
+3. **方案 A 主管道接入 + 天使之魂兼容 + 天使之心隔离**
+   - 模组上行的聊天与触发式事件会合成为 `AngelAvatarEvent`（`AstrMessageEvent` 子类）推入 AstrBot 主事件队列，天然触发人格系统提示词与「天使之魂」的记忆检索/反思/笔记工具（`angel_remember`、`angel_recall`、`angel_note_read`、`angel_note_create`）。
+   - 同时构造与天使之魂兼容的 `event.angelheart_context`（含 `secretary_decision` 检索线索）并显式设置 `angelheart_prompt_rewritten = False`。
+   - **冲突隔离**：使用 `MessageType.OTHER_MESSAGE`（避开天使之心的 `GROUP_MESSAGE | PRIVATE_MESSAGE` 群聊监听），并在处理链 `StarRequestSubStage` 阶段自动将 `astrbot_plugin_angel_heart` 从本合成事件的 `plugins_name` 列表中剔除，防止天使之心的防抖扣押、账本重写或长文转图拦截影响假人控制，从而实现与天使之心安全共存。
+4. **单一动作下发工具 `mc_action`（动态能力集 + 任务队列 + 时间窗口）**
+   - 仅注册一个 LLM 工具 `mc_action`（且仅对假人会话暴露，不污染普通 IM 对话）。
+   - **动态能力集**：插件不硬编码动作白名单，改为按 `astrbot_id` 缓存模组上报的 `state_report(kind="capabilities")`，注入 LLM 上下文并做动态能力名校验。
+   - **任务队列与运行态感知**：不再逐条阻塞等待强 ACK，而是通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`、可选 MC tick `start_time`/`end_time`），并消费模组集中上报的 `state_report(kind="runtime")`（`running`/`queued`/`done`/`cooldowns`）回灌给 LLM。
+   - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，单条定时任务同样可嵌套 `actions` 列表，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
 
-MIT，见 [LICENSE](LICENSE)。集成第三方插件只走事件契约与工具调用，不拷贝其源码。
+---
+
+## 安装与配置
+
+### 1. 安装插件
+
+将本仓库放入 AstrBot 的 `data/plugins/astrbot_plugin_angel_avatar` 目录（或通过 AstrBot 插件管理器安装），确保依赖已安装：
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. 插件配置面板说明
+
+在 AstrBot WebUI 中打开本插件配置页：
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `ws_host` | `0.0.0.0` | WebSocket 监听地址 |
+| `ws_port` | `6199` | WebSocket 监听端口（路径固定 `/`） |
+| `ws_token` | `""` | **必填**，与模组配置一致的鉴权密钥，留空会拒绝接入 |
+| `action_time_window_sec` | `60` | `mc_action` 允许下发的最大时间窗口（秒） |
+| `event_rate_limit_sec` | `1.5` | 非聊天类高频状态触发 LLM 思考的最小冷却秒数 |
+| `bypass_angelheart` | `true` | 是否对假人事件隔离天使之心 |
+| `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作 |
+| `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |
+| `available_astrbot_bots` | `[]` | 只读对照 JSON，实时展示检测到的可用机器人及其当前生效的 `astrbot_id` |
+| `bots` | `[]` | 假人实例绑定列表（唯一事实源），可修改 `astrbot_id`、绑定人格与启停状态 |
+
+### 3. AstrBot 全局会话白名单注意
+
+如果你的 AstrBot 在 **配置 -> 访问控制 -> 白名单** 中开启了 `enable_id_white_list` 且白名单列表非空，请将配置面板中假人的 `astrbot_id`（或完整 UMO：`angelavatar:OtherMessage:<astrbot_id>`）加入白名单，否则 AstrBot 框架的 `WhitelistCheckStage` 会拦截该假人事件。
+
+### 4. 模组侧对应配置示例
+
+```yaml
+astrbot_url: ws://127.0.0.1:6199
+astrbot_id: <填写你在插件配置面板 bots 列表中看到的 astrbot_id>
+```
+
+---
+
+## 协议摘要（c2s / s2c）
+
+连接地址：`ws://<host>:6199/`，统一 JSON 信封：
+
+```json
+{
+  "v": 1,
+  "id": "uuid-or-seq",
+  "dir": "c2s",
+  "type": "auth",
+  "ts": 1764200000000,
+  "payload": {}
+}
+```
+
+首帧 `auth` 示例（`c2s`）：
+
+```json
+{
+  "v": 1,
+  "id": "auth-1",
+  "dir": "c2s",
+  "type": "auth",
+  "ts": 1764200000000,
+  "payload": {
+    "astrbot_id": "bot_default_a1b2c3d4",
+    "token": "your-secret-token",
+    "client": "angel-avatar",
+    "player_id": "angel_avatar_001",
+    "protocol_min": 1,
+    "protocol_max": 1
+  }
+}
+```
+
+`mc_action` 工具调用示例（对齐模组 `args` + `tasks` 队列 + 插件侧相对/绝对定时）：
+
+```json
+{
+  "actions": [
+    {"action": "look_at", "args": {"x": 120.5, "y": 65.0, "z": -310.5}},
+    {"action": "move", "args": {"x": 120.5, "y": 64.0, "z": -310.5, "mode": "walk"}, "start_time": 0, "end_time": 0},
+    {"action": "say", "args": {"text": "我过来了！"}}
+  ],
+  "schedule": [
+    {"delay_sec": 5, "action": "emote", "args": {"anim": "wave"}},
+    {
+      "at_sec": 1764200030,
+      "actions": [
+        {"action": "posture", "args": {"pose": "sneak"}},
+        {"action": "say", "args": {"text": "时间到了！"}}
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## 记忆共享与社区扩展钩子（独立记忆分柜）
+
+当前版本默认采用 **共享记忆模式**：所有通过本插件接入的假人共用 AstrBot 既有人格记忆与「天使之魂」长期记忆（当天使之魂使用 `persona` 模式或公共池时可直接跨群/跨世界共享回忆；同时合成事件设置了 `group_id = astrbot_id`，使知识库自动域配置可按假人 ID 独立生效）。
+
+本插件暂不内置“按假人实例完全隔离长期记忆”的开关，但在 [`core/event_factory.py`](core/event_factory.py) 中保留了扩展钩子 `resolve_memory_scope_hook(bot)`。如需在社区二开中为每个 `astrbot_id` 分配独立记忆空间，可按以下方式扩展：
+
+1. **方式一（零改代码，直接配天使之魂）**：在「天使之魂」中将 `conversation_scope_mode` 设为 `group`，并在 `conversation_scope_map` 中为每个假人 UMO（`angelavatar:OtherMessage:<astrbot_id>`）映射独立的记忆分组名。
+2. **方式二（插件侧二次开发）**：完善 `core/event_factory.py` 中的 `resolve_memory_scope_hook(bot)`，并通过事件 extra 或同步调用天使之魂 `plugin_context.resolve_memory_scope()` / 自定义映射逻辑，为不同 `astrbot_id` 注入独立记忆域。
+
+---
+
+## 测试
+
+使用 Python 标准库 `unittest` 运行单元测试：
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## 文档与许可
+
+- [天使之心联动机制调查](docs/天使之心联动机制调查.md)
+- MIT，见 [LICENSE](LICENSE)。集成第三方插件只走事件契约与工具调用，不拷贝其源码。

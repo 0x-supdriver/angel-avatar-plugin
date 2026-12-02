@@ -1,0 +1,174 @@
+"""InstanceRegistry 配置面板唯一事实源同步与世界快照测试。"""
+
+import json
+import unittest
+
+from bridge.instance_registry import InstanceRegistry, LiveConnection
+
+
+class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_auto_discover_and_preserve_user_edited_id(self) -> None:
+        reg = InstanceRegistry()
+        cfg: dict = {"auto_discover_bots": True, "bots": []}
+        discovered = [
+            {"astrbot_ref": "persona:default", "persona_id": "default", "display_name": "default"},
+            {"astrbot_ref": "persona:fox", "persona_id": "fox", "display_name": "fox"},
+        ]
+
+        changed, removed = reg.sync_from_config(cfg, discovered_bots=discovered)
+        self.assertTrue(changed)
+        self.assertEqual(removed, [])
+        self.assertEqual(len(cfg["bots"]), 2)
+        for item in cfg["bots"]:
+            self.assertEqual(item["__template_key"], "bot")
+            self.assertTrue(item["astrbot_id"].startswith("bot_"))
+
+        # 用户在配置面板自行修改 astrbot_id，插件重启/保存配置后应保留用户修改作为唯一事实源
+        cfg["bots"][0]["astrbot_id"] = "custom_bot_001"
+        changed2, _ = reg.sync_from_config(cfg, discovered_bots=discovered)
+        self.assertTrue(changed2)  # summary JSON 更新
+        self.assertIsNotNone(reg.get_bot("custom_bot_001"))
+
+        summary = json.loads(cfg["available_astrbot_bots"])
+        ids = {row["astrbot_id"] for row in summary["configured_bots"]}
+        self.assertIn("custom_bot_001", ids)
+
+    async def test_removed_or_disabled_bot_closes_connection(self) -> None:
+        reg = InstanceRegistry()
+        cfg = {
+            "auto_discover_bots": False,
+            "bots": [
+                {
+                    "__template_key": "bot",
+                    "astrbot_id": "bot_001",
+                    "display_name": "一号机",
+                    "persona_id": "default",
+                    "enabled": True,
+                }
+            ],
+        }
+        reg.sync_from_config(cfg, discovered_bots=[])
+
+        async def _noop_send(_: str) -> None:
+            return None
+
+        async def _noop_close(_code: int, _reason: str) -> None:
+            return None
+
+        await reg.register_connection(
+            LiveConnection(astrbot_id="bot_001", send_text=_noop_send, close_ws=_noop_close)
+        )
+        self.assertIn("bot_001", reg.list_online_ids())
+
+        cfg["bots"][0]["enabled"] = False
+        _, removed = reg.sync_from_config(cfg, discovered_bots=[])
+        self.assertEqual(removed, ["bot_001"])
+
+    async def test_snapshot_seq_dedup_and_summary(self) -> None:
+        reg = InstanceRegistry()
+        snap = reg.get_snapshot("bot_001")
+        self.assertTrue(snap.apply_state_report("pose", {"x": 10.2, "y": 64.0, "z": -5.5, "dim": "overworld"}, seq=2))
+        self.assertFalse(snap.apply_state_report("pose", {"x": 0, "y": 0, "z": 0}, seq=1))
+
+        # 能力集与运行态上报
+        self.assertTrue(
+            snap.apply_state_report(
+                "capabilities",
+                {
+                    "player_id": "angel_avatar_001",
+                    "capabilities": [
+                        {
+                            "name": "move",
+                            "description": "移动到目标坐标",
+                            "channel": "LOCOMOTION",
+                            "parameters": {"type": "object", "properties": {"x": {"type": "number"}}},
+                        }
+                    ],
+                },
+                seq=1,
+            )
+        )
+        self.assertEqual(snap.capability_names, {"move"})
+        self.assertIn("LOCOMOTION", snap.format_capabilities_prompt())
+
+        self.assertTrue(
+            snap.apply_state_report(
+                "runtime",
+                {
+                    "player_id": "angel_avatar_001",
+                    "tick": 1200,
+                    "running": [{"action": "move", "end_time": 1300}],
+                    "queued": [{"action": "say", "start_time": 1250}],
+                    "done": [
+                        {"action": "look_at", "status": "completed", "tick": 1190},
+                        {"action": "emote", "status": "failed", "tick": 1195, "reason": "Fox 播放失败"},
+                    ],
+                    "cooldowns": {"ping": 15},
+                },
+                seq=2,
+            )
+        )
+        summary = snap.format_compact_summary()
+        self.assertIn("10.2, 64.0, -5.5", summary)
+        self.assertIn("tick=1200", summary)
+        self.assertIn("move(end=1300)", summary)
+        self.assertIn("emote:failed@1195(Fox 播放失败)", summary)
+        self.assertIn("ping:15t", summary)
+
+        # 超过 60s TTL 的旧完成态任务不再注入
+        expired_summary = snap.format_compact_summary(done_ttl_sec=60.0, now_ts=snap.updated_at + 120.0)
+        self.assertNotIn("emote:failed@1195", expired_summary)
+
+        # vitals(hp/max_hp)、hands(air 判空)、hotbar、surroundings(含坐标与空列表不脏)
+        snap.apply_state_report("vitals", {"hp": 18.5, "max_hp": 20.0, "food": 19, "armor": 6}, seq=3)
+        snap.apply_state_report(
+            "hands",
+            {
+                "main_hand": {"item": "minecraft:diamond_sword", "count": 1},
+                "off_hand": {"item": "minecraft:air", "count": 0},
+            },
+            seq=4,
+        )
+        snap.apply_state_report(
+            "hotbar",
+            {"selected_slot": 0, "slots": [{"slot": 0, "item": "minecraft:diamond_sword", "count": 1}]},
+            seq=5,
+        )
+        snap.apply_state_report(
+            "surroundings",
+            {"radius": 8.0, "entities": [{"name": "Steve", "type": "minecraft:player", "dist": 3.5, "x": 12.0, "y": 64.0, "z": -4.0}]},
+            seq=6,
+        )
+        full_summary = snap.format_compact_summary()
+        self.assertIn("18.5/20.0 HP", full_summary)
+        self.assertIn("主手=minecraft:diamond_swordx1, 副手=空", full_summary)
+        self.assertIn("快捷栏(当前槽0): [0]minecraft:diamond_swordx1", full_summary)
+        self.assertIn("Steve(3.5m, @(12.0,64.0,-4.0))", full_summary)
+
+        # 空列表不应塞入脏条目
+        snap.apply_state_report("surroundings", {"radius": 8.0, "entities": []}, seq=7)
+        snap.apply_state_report("inventory", {"armor": [], "off_hand": {}, "items": []}, seq=8)
+        self.assertEqual(snap.nearby_entities, [])
+        self.assertEqual(snap.inventory, [])
+
+        # 重连注册连接后应重置 seq 水位，允许重启后的 mod 从 seq=1 上报
+        async def _noop_send(_: str) -> None:
+            return None
+
+        async def _noop_close(_code: int, _reason: str) -> None:
+            return None
+
+        await reg.register_connection(
+            LiveConnection(astrbot_id="bot_001", send_text=_noop_send, close_ws=_noop_close)
+        )
+        self.assertTrue(snap.apply_state_report("pose", {"x": 1.0, "y": 64.0, "z": 1.0, "dim": "overworld"}, seq=1))
+
+    async def test_high_priority_bypasses_rate_limit(self) -> None:
+        reg = InstanceRegistry()
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", high_priority=False, min_interval_sec=10.0))
+        self.assertFalse(reg.should_trigger_pipeline("bot_001", high_priority=False, min_interval_sec=10.0))
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", high_priority=True, min_interval_sec=10.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
