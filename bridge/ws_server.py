@@ -1,0 +1,279 @@
+"""基于 aiohttp.web 的 WebSocket 服务端（端口默认 6199，根路径 /，首帧 auth 鉴权）。"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Awaitable, Callable
+
+from aiohttp import WSMsgType, web
+
+from .action_dispatcher import ActionDispatcher
+from .instance_registry import InstanceRegistry, LiveConnection
+from .protocol import (
+    DIR_S2C,
+    MSG_AUTH,
+    MSG_BATCH,
+    MSG_EVENT,
+    MSG_HEARTBEAT,
+    MSG_QUERY_RESULT,
+    MSG_STATE_REPORT,
+    Envelope,
+    ProtocolError,
+    build_auth_result,
+    build_error,
+    check_protocol_range,
+    extract_astrbot_id,
+    make_envelope,
+    parse_envelope,
+    verify_token,
+)
+
+EventCallback = Callable[[str, Envelope], Awaitable[None]]
+
+
+class BridgeWebSocketServer:
+    """监听模组长连接并路由上行消息。"""
+
+    def __init__(
+        self,
+        *,
+        host: str,
+        port: int,
+        token: str,
+        registry: InstanceRegistry,
+        dispatcher: ActionDispatcher,
+        on_game_event: EventCallback,
+        logger: Any,
+        auth_timeout_sec: float = 10.0,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.token = token
+        self.registry = registry
+        self.dispatcher = dispatcher
+        self.on_game_event = on_game_event
+        self.logger = logger
+        self.auth_timeout_sec = auth_timeout_sec
+
+        self._app: web.Application | None = None
+        self._runner: web.AppRunner | None = None
+        self._site: web.TCPSite | None = None
+        self._actual_port: int | None = None
+
+    @property
+    def actual_port(self) -> int:
+        return self._actual_port if self._actual_port is not None else self.port
+
+    def update_token(self, token: str) -> None:
+        self.token = token
+
+    async def start(self) -> None:
+        self._app = web.Application()
+        self._app.router.add_get("/", self._handle_ws)
+        self._runner = web.AppRunner(self._app, access_log=None)
+        await self._runner.setup()
+        self._site = web.TCPSite(self._runner, self.host, self.port)
+        await self._site.start()
+        if self._site._server and self._site._server.sockets:
+            self._actual_port = self._site._server.sockets[0].getsockname()[1]
+        self.logger.info(
+            f"[angel_avatar] WebSocket 服务已启动: ws://{self.host}:{self.actual_port}/"
+        )
+
+    async def close(self) -> None:
+        for astrbot_id in list(self.registry.list_online_ids()):
+            conn = self.registry.get_connection(astrbot_id)
+            if conn:
+                try:
+                    await conn.close_ws(1001, "server shutting down")
+                except Exception:
+                    pass
+                self.registry.unregister_connection(astrbot_id, conn)
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+            self._site = None
+            self._app = None
+        self.logger.info("[angel_avatar] WebSocket 服务已停止")
+
+    async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=1024 * 1024)
+        await ws.prepare(request)
+
+        astrbot_id = ""
+        conn: LiveConnection | None = None
+
+        try:
+            astrbot_id, conn = await self._authenticate(ws)
+            if not conn:
+                return ws
+
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    await self._handle_text_frame(astrbot_id, conn, msg.data)
+                elif msg.type == WSMsgType.BINARY:
+                    await self._handle_text_frame(astrbot_id, conn, msg.data)
+                elif msg.type == WSMsgType.ERROR:
+                    self.logger.warning(
+                        f"[angel_avatar] WebSocket({astrbot_id}) 连接异常: {ws.exception()}"
+                    )
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.logger.error(f"[angel_avatar] WebSocket 处理异常: {exc}", exc_info=True)
+        finally:
+            if astrbot_id and conn is not None:
+                self.registry.unregister_connection(astrbot_id, conn)
+                self.logger.info(f"[angel_avatar] 假人 '{astrbot_id}' 已断开连接")
+        return ws
+
+    async def _authenticate(
+        self, ws: web.WebSocketResponse
+    ) -> tuple[str, LiveConnection | None]:
+        """校验首帧 auth；失败后发送 auth_result(ok=False) 并关闭。"""
+        try:
+            first_msg = await asyncio.wait_for(ws.receive(), timeout=self.auth_timeout_sec)
+        except asyncio.TimeoutError:
+            await self._send_safe(
+                ws, build_auth_result(ok=False, error="首帧 auth 超时").to_json()
+            )
+            await ws.close(code=4001, message=b"auth timeout")
+            return "", None
+
+        if first_msg.type not in (WSMsgType.TEXT, WSMsgType.BINARY):
+            await ws.close(code=4001, message=b"expected auth frame")
+            return "", None
+
+        try:
+            env = parse_envelope(first_msg.data)
+        except ProtocolError as exc:
+            await self._send_safe(
+                ws, build_auth_result(ok=False, error=exc.message).to_json()
+            )
+            await ws.close(code=4002, message=exc.code.encode("utf-8"))
+            return "", None
+
+        if env.type != MSG_AUTH:
+            await self._send_safe(
+                ws,
+                build_auth_result(ok=False, error="首帧必须为 auth").to_json(),
+            )
+            await ws.close(code=4002, message=b"first frame must be auth")
+            return "", None
+
+        if not verify_token(self.token, env.payload.get("token")):
+            await self._send_safe(
+                ws,
+                build_auth_result(
+                    ok=False, error="token 无效或服务端尚未配置 ws_token"
+                ).to_json(),
+            )
+            await ws.close(code=4003, message=b"unauthorized")
+            return "", None
+
+        ok_proto, proto_err = check_protocol_range(env.payload)
+        if not ok_proto:
+            await self._send_safe(
+                ws, build_auth_result(ok=False, error=proto_err).to_json()
+            )
+            await ws.close(code=4004, message=b"incompatible protocol")
+            return "", None
+
+        astrbot_id = extract_astrbot_id(env.payload)
+        bot = self.registry.get_bot(astrbot_id)
+        if bot is None or not bot.enabled:
+            known = ", ".join(b.astrbot_id for b in self.registry.list_bots() if b.enabled)
+            await self._send_safe(
+                ws,
+                build_auth_result(
+                    ok=False,
+                    error=f"未识别或未启用的 astrbot_id={astrbot_id!r}，请在插件配置面板核对可用 ID（当前已启用: {known or '无'}）",
+                ).to_json(),
+            )
+            await ws.close(code=4003, message=b"unknown astrbot_id")
+            return "", None
+
+        async def _send(text: str) -> None:
+            await ws.send_str(text)
+
+        async def _close(code: int, reason: str) -> None:
+            await ws.close(code=code, message=reason.encode("utf-8", errors="ignore"))
+
+        conn = LiveConnection(
+            astrbot_id=astrbot_id,
+            send_text=_send,
+            close_ws=_close,
+            metadata={
+                "client": env.payload.get("client", "angel-avatar"),
+                "mc_version": env.payload.get("mc_version", ""),
+                "mod_version": env.payload.get("mod_version", ""),
+                "player_id": env.payload.get("player_id", ""),
+            },
+        )
+        await self.registry.register_connection(conn)
+        await ws.send_str(build_auth_result(ok=True, astrbot_id=astrbot_id).to_json())
+        self.logger.info(
+            f"[angel_avatar] 假人 '{astrbot_id}'({bot.display_name}) 鉴权接入成功"
+        )
+        return astrbot_id, conn
+
+    async def _handle_text_frame(
+        self, astrbot_id: str, conn: LiveConnection, raw: str | bytes
+    ) -> None:
+        try:
+            env = parse_envelope(raw)
+        except ProtocolError as exc:
+            await conn.send_text(build_error(exc.code, exc.message).to_json())
+            return
+        await self._dispatch_envelope(astrbot_id, conn, env)
+
+    async def _dispatch_envelope(
+        self, astrbot_id: str, conn: LiveConnection, env: Envelope
+    ) -> None:
+        if env.type == MSG_HEARTBEAT:
+            conn.last_heartbeat_at = time.time()
+            reply = make_envelope(
+                MSG_HEARTBEAT,
+                {"seq": env.payload.get("seq", 0), "server_ts": int(time.time() * 1000)},
+                direction=DIR_S2C,
+            )
+            await conn.send_text(reply.to_json())
+            return
+
+        if env.type == MSG_QUERY_RESULT:
+            self.dispatcher.handle_query_result(astrbot_id, env.payload)
+            return
+
+        if env.type == MSG_BATCH:
+            items = env.payload.get("items")
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    try:
+                        sub_env = Envelope(
+                            v=env.v,
+                            id=str(item.get("id") or env.id),
+                            dir=env.dir,
+                            type=str(item.get("type") or MSG_STATE_REPORT),
+                            ts=int(item.get("ts") or env.ts),
+                            payload=dict(item.get("payload") or {}),
+                        )
+                        await self._dispatch_envelope(astrbot_id, conn, sub_env)
+                    except Exception as exc:
+                        self.logger.debug(f"[angel_avatar] 跳过无效 batch 项: {exc}")
+            return
+
+        if env.type in (MSG_STATE_REPORT, MSG_EVENT):
+            await self.on_game_event(astrbot_id, env)
+            return
+
+    @staticmethod
+    async def _send_safe(ws: web.WebSocketResponse, text: str) -> None:
+        if not ws.closed:
+            try:
+                await ws.send_str(text)
+            except Exception:
+                pass
