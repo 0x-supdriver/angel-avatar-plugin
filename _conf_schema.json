@@ -1,0 +1,115 @@
+{
+  "ws_host": {
+    "description": "WS 监听地址",
+    "type": "string",
+    "default": "0.0.0.0",
+    "hint": "WebSocket 服务端监听地址；仅本机使用可改为 127.0.0.1，跨容器或跨主机保持 0.0.0.0。"
+  },
+  "ws_port": {
+    "description": "WS 端口",
+    "type": "int",
+    "default": 6199,
+    "slider": {
+      "min": 1024,
+      "max": 65535,
+      "step": 1
+    },
+    "hint": "默认 6199（根路径 /），需与模组配置 astrbot_url 端口保持一致。"
+  },
+  "ws_token": {
+    "description": "鉴权 Token",
+    "type": "string",
+    "default": "",
+    "secret": true,
+    "hint": "模组在首帧 auth payload 中携带的 token。为确保安全，留空时将拒绝所有模组连接。"
+  },
+  "action_time_window_sec": {
+    "description": "动作定时任务时间窗口上限（秒）",
+    "type": "int",
+    "default": 60,
+    "slider": {
+      "min": 5,
+      "max": 3600,
+      "step": 5
+    },
+    "hint": "限制 mc_action 工具下发的相对延时、绝对时间戳及动作链总等待时长上限，默认 60 秒。"
+  },
+  "event_rate_limit_sec": {
+    "description": "事件触发最小间隔（秒）",
+    "type": "float",
+    "default": 1.5,
+    "hint": "同一假人接收高频游戏状态/事件触发 LLM 思考的最小冷却秒数（玩家聊天消息不受非聊天状态节流阻塞）。"
+  },
+  "bypass_angelheart": {
+    "description": "隔离天使之心拦截",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，Minecraft 假人事件通过 OTHER_MESSAGE 通道并跳过天使之心的群聊防抖与上下文重写，仅保留天使之魂记忆联动。"
+  },
+  "forward_llm_reply_as_say": {
+    "description": "自动转发主回复文本为 say 动作",
+    "type": "bool",
+    "default": false,
+    "hint": "关闭时假人说话完全由 mc_action 工具显式控制；开启后主模型输出的最终纯文本也会自动作为 say 动作发送到游戏聊天。"
+  },
+  "auto_discover_bots": {
+    "description": "自动发现 AstrBot 可用机器人/人格并生成默认 ID",
+    "type": "bool",
+    "default": true,
+    "hint": "启动时自动读取 AstrBot 中可用的机器人/人格，并在下方 bots 列表中补全缺失条目及默认 astrbot_id（已存在条目不会被覆盖）。"
+  },
+  "available_astrbot_bots": {
+    "description": "AstrBot 可用机器人与唯一 ID 对照表（自动刷新）",
+    "type": "text",
+    "default": "[]",
+    "editor_mode": true,
+    "editor_language": "json",
+    "editor_theme": "vs-dark",
+    "hint": "此处自动输出插件在 AstrBot 中检测到的可用机器人/人格及当前生效的 astrbot_id。如需调整 ID，请在下方「假人实例绑定列表」修改并保存。"
+  },
+  "bots": {
+    "description": "假人实例绑定列表（astrbot_id 为插件与模组唯一事实源）",
+    "type": "template_list",
+    "default": [],
+    "hint": "每一项代表一个允许接入的假人实例。astrbot_id 默认由插件生成并允许自行修改；修改后请同步模组配置中的 astrbot_id。",
+    "templates": {
+      "bot": {
+        "name": "假人实例",
+        "hint": "绑定 AstrBot 人格与唯一 astrbot_id",
+        "items": {
+          "astrbot_id": {
+            "description": "AstrBot 实例 ID（唯一事实源）",
+            "type": "string",
+            "default": "",
+            "hint": "插件与模组双方唯一识别标识，留空时将由插件自动生成。"
+          },
+          "display_name": {
+            "description": "显示名称",
+            "type": "string",
+            "default": "天使化身",
+            "hint": "假人在日志与记忆上下文中的可读名称。"
+          },
+          "persona_id": {
+            "description": "绑定人格 ID",
+            "type": "string",
+            "default": "default",
+            "_special": "select_persona",
+            "hint": "该假人决策时使用的 AstrBot 人格。"
+          },
+          "astrbot_ref": {
+            "description": "来源标识（只读参考）",
+            "type": "string",
+            "default": "",
+            "hint": "自动发现时记录的 AstrBot 来源（如 persona:default）。"
+          },
+          "enabled": {
+            "description": "启用接入",
+            "type": "bool",
+            "default": true,
+            "hint": "关闭后将拒绝该 astrbot_id 的模组连接与指令下发。"
+          }
+        }
+      }
+    }
+  }
+}

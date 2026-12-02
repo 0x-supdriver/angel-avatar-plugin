@@ -18,3 +18,6 @@ dist/
 .idea/
 .vscode/
 .DS_Store
+
+# 项目级提示词（仅本地保留，不上传 GitHub）
+.agy-prompt

@@ -1,0 +1,9 @@
+name: astrbot_plugin_angel_avatar
+display_name: 天使化身桥接插件
+desc: "通过 WebSocket 桥接 Minecraft「天使化身」模组与 AstrBot 人格、记忆与决策系统（兼容天使之魂，隔离天使之心）"
+version: 0.1.0
+author: sis-shen
+repo: https://github.com/sis-shen/angel-avatar-plugin
+astrbot_version: ">=4.24,<5"
+category: 工具
+tags: [minecraft, avatar, ai, angel]
