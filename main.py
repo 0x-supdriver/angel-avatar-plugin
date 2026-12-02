@@ -1,0 +1,340 @@
+"""AstrBot 天使化身桥接插件入口（main.py）。"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Any
+
+from astrbot.api import AstrBotConfig, logger
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.provider import ProviderRequest
+from astrbot.api.star import Context, Star, register
+from astrbot.core.agent.message import TextPart
+
+from bridge.action_dispatcher import ActionDispatcher
+from bridge.instance_registry import InstanceRegistry
+from bridge.protocol import DIR_S2C, MSG_ACTION, Envelope, make_envelope
+from bridge.ws_server import BridgeWebSocketServer
+from core.action_tool import McActionTool
+from core.query_tool import QueryAvatarStateTool
+from core.context_builder import (
+    format_avatar_system_instruction,
+    format_temp_world_context,
+    parse_incoming_envelope,
+)
+from core.event_factory import (
+    PLATFORM_NAME,
+    AngelAvatarEvent,
+    create_synthetic_event,
+    discover_available_astrbot_bots,
+    sync_bot_persona,
+)
+
+ANGEL_HEART_PLUGIN_NAME = "astrbot_plugin_angel_heart"
+
+
+def _plugin_version() -> str:
+    try:
+        meta_path = os.path.join(os.path.dirname(__file__), "metadata.yaml")
+        with open(meta_path, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("version:"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return "0.1.0"
+
+
+@register(
+    "astrbot_plugin_angel_avatar",
+    "sis-shen",
+    "把 Minecraft 假人接入 AstrBot 人格与记忆系统（兼容天使之魂，隔离天使之心）",
+    _plugin_version(),
+    "https://github.com/sis-shen/angel-avatar-plugin",
+)
+class AngelAvatarPlugin(Star):
+    """天使化身 AstrBot 桥接插件。"""
+
+    def __init__(self, context: Context, config: AstrBotConfig | dict | None = None) -> None:
+        super().__init__(context)
+        self.context = context
+        self.config = config if isinstance(config, dict) else {}
+        self.registry = InstanceRegistry()
+        self.dispatcher = ActionDispatcher(self.registry, logger)
+        self._ws_server: BridgeWebSocketServer | None = None
+        self._ws_host: str = ""
+        self._ws_port: int = 0
+        self._sync_lock = asyncio.Lock()
+
+        # 先按现有配置建好本地注册表，避免启动早期请求找不到条目
+        self.registry.sync_from_config(self.config, discovered_bots=[])
+
+        self._mc_action_tool = McActionTool(
+            dispatcher=self.dispatcher,
+            get_window_limit=self._get_action_window_sec,
+        )
+        self._query_state_tool = QueryAvatarStateTool(
+            dispatcher=self.dispatcher,
+        )
+        self.context.add_llm_tools(self._mc_action_tool, self._query_state_tool)
+
+    def _get_action_window_sec(self) -> float:
+        raw = self.config.get("action_time_window_sec", 60)
+        try:
+            val = float(raw)
+            return val if val > 0 else 60.0
+        except (TypeError, ValueError):
+            return 60.0
+
+    def _save_config_if_supported(self) -> None:
+        save_fn = getattr(self.config, "save_config", None)
+        if callable(save_fn):
+            try:
+                save_fn()
+            except Exception as exc:
+                logger.warning(f"[angel_avatar] 保存配置失败: {exc}")
+
+    async def _refresh_registry_from_astrbot(self) -> None:
+        async with self._sync_lock:
+            discovered = await discover_available_astrbot_bots(self.context)
+            changed, removed_ids = self.registry.sync_from_config(
+                self.config, discovered_bots=discovered
+            )
+            for removed_id in removed_ids:
+                await self.dispatcher.cancel_bot_tasks(removed_id)
+                conn = self.registry.get_connection(removed_id)
+                if conn is not None:
+                    try:
+                        await conn.close_ws(4003, "bot removed or disabled in config")
+                    except Exception:
+                        pass
+                    self.registry.unregister_connection(removed_id, conn)
+            if changed:
+                self._save_config_if_supported()
+
+    def _check_global_whitelist_hint(self) -> None:
+        try:
+            global_cfg = self.context.get_config()
+            psettings = global_cfg.get("platform_settings", {}) or {}
+            if not psettings.get("enable_id_white_list", False):
+                return
+            whitelist = {
+                str(item).strip()
+                for item in (psettings.get("id_whitelist") or [])
+                if str(item).strip()
+            }
+            if not whitelist:
+                return
+            missing = [
+                bot.umo
+                for bot in self.registry.list_bots()
+                if bot.enabled and bot.umo not in whitelist and bot.astrbot_id not in whitelist
+            ]
+            if missing:
+                logger.warning(
+                    "[angel_avatar] 检测到 AstrBot 全局会话白名单已开启，以下假人 ID 尚未在白名单中，"
+                    f"事件可能被 WhitelistCheckStage 拦截：{missing}。"
+                    "请在 AstrBot WebUI -> 配置 -> 访问控制 -> 白名单 中添加上述 UMO 或 astrbot_id。"
+                )
+        except Exception as exc:
+            logger.debug(f"[angel_avatar] 白名单状态检查失败: {exc}")
+
+    async def _ensure_ws_server(self) -> None:
+        host = str(self.config.get("ws_host") or "0.0.0.0").strip() or "0.0.0.0"
+        port = int(self.config.get("ws_port") or 6199)
+        token = str(self.config.get("ws_token") or "").strip()
+
+        if not token:
+            logger.warning(
+                "[angel_avatar] ws_token 为空：WS 服务仍将监听端口等待配置，但所有模组首帧 auth 将被拒绝。"
+            )
+
+        if self._ws_server is not None:
+            if host == self._ws_host and port == self._ws_port:
+                self._ws_server.update_token(token)
+                return
+            await self._ws_server.close()
+            self._ws_server = None
+
+        self._ws_server = BridgeWebSocketServer(
+            host=host,
+            port=port,
+            token=token,
+            registry=self.registry,
+            dispatcher=self.dispatcher,
+            on_game_event=self._handle_game_envelope,
+            logger=logger,
+        )
+        self._ws_host = host
+        self._ws_port = port
+        await self._ws_server.start()
+
+    @filter.on_astrbot_loaded()
+    async def on_loaded(self) -> None:
+        await self._refresh_registry_from_astrbot()
+        self._check_global_whitelist_hint()
+        try:
+            await self._ensure_ws_server()
+        except Exception as exc:
+            logger.error(f"[angel_avatar] 启动 WebSocket 服务失败: {exc}", exc_info=True)
+
+    async def _on_config_saved_async(self) -> None:
+        await self._refresh_registry_from_astrbot()
+        self._check_global_whitelist_hint()
+        await self._ensure_ws_server()
+
+    def on_config_saved(self) -> None:
+        """WebUI 保存插件配置后热更新唯一事实源、Token 与监听端口。"""
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._on_config_saved_async())
+        except RuntimeError:
+            self.registry.sync_from_config(self.config, discovered_bots=[])
+
+    async def terminate(self) -> None:
+        await self.dispatcher.shutdown()
+        if self._ws_server is not None:
+            await self._ws_server.close()
+            self._ws_server = None
+        try:
+            self.context.provider_manager.llm_tools.remove_func("mc_action")
+            self.context.provider_manager.llm_tools.remove_func("query_avatar_state")
+        except Exception:
+            pass
+
+    async def _send_say_from_event(self, astrbot_id: str, text: str) -> None:
+        conn = self.registry.get_connection(astrbot_id)
+        if conn is None:
+            return
+        env = make_envelope(
+            MSG_ACTION,
+            {
+                "tasks": [
+                    {
+                        "action": "say",
+                        "args": {"text": text},
+                    }
+                ]
+            },
+            direction=DIR_S2C,
+        )
+        try:
+            await conn.send_text(env.to_json())
+        except Exception as exc:
+            logger.warning(f"[angel_avatar] 转发 say 给 {astrbot_id} 失败: {exc}")
+
+    async def _handle_game_envelope(self, astrbot_id: str, envelope: Envelope) -> None:
+        """把模组上行的 state_report / event 转为合成 AstrMessageEvent 推入主管道。"""
+        bot = self.registry.get_bot(astrbot_id)
+        if bot is None or not bot.enabled:
+            return
+
+        snapshot = self.registry.get_snapshot(astrbot_id)
+        conn = self.registry.get_connection(astrbot_id)
+        player_id = str((conn.metadata if conn else {}).get("player_id") or "")
+
+        parsed = parse_incoming_envelope(
+            bot,
+            envelope,
+            snapshot,
+            bot_player_id=player_id,
+        )
+        if not parsed.should_trigger or not parsed.prompt_text:
+            return
+
+        min_interval = float(self.config.get("event_rate_limit_sec", 1.5) or 0.0)
+        if not self.registry.should_trigger_pipeline(
+            astrbot_id,
+            high_priority=parsed.is_high_priority,
+            min_interval_sec=min_interval,
+        ):
+            return
+
+        try:
+            await sync_bot_persona(self.context, bot)
+        except Exception as exc:
+            logger.debug(f"[angel_avatar] 同步假人 {astrbot_id} 人格失败（继续使用默认）: {exc}")
+
+        event = create_synthetic_event(
+            bot=bot,
+            parsed=parsed,
+            envelope=envelope,
+            snapshot=snapshot,
+            bypass_angelheart=bool(self.config.get("bypass_angelheart", True)),
+            forward_reply_as_say=bool(self.config.get("forward_llm_reply_as_say", False)),
+            say_callback=self._send_say_from_event,
+        )
+        self.context.get_event_queue().put_nowait(event)
+
+    @filter.event_message_type(filter.EventMessageType.OTHER_MESSAGE, priority=999)
+    async def on_avatar_other_message(self, event: AstrMessageEvent) -> None:
+        """隔离天使之心事件钩子：仅对本插件合成的 OTHER_MESSAGE 生效，保留天使之魂。"""
+        if not isinstance(event, AngelAvatarEvent) and event.get_platform_name() != PLATFORM_NAME:
+            return
+
+        if not event.get_extra("angelavatar_bypass_angelheart", True):
+            return
+
+        # 在 StarRequestSubStage 阶段提前将天使之心从本事件启用插件列表剔除，
+        # 避免后续 on_llm_request / on_agent_done / on_decorating_result / after_message_sent 冲突。
+        if event.plugins_name is None:
+            all_stars = self.context.get_all_stars() or []
+            event.plugins_name = [
+                star.name
+                for star in all_stars
+                if getattr(star, "activated", True) and star.name != ANGEL_HEART_PLUGIN_NAME
+            ]
+        else:
+            event.plugins_name = [
+                name for name in event.plugins_name if name != ANGEL_HEART_PLUGIN_NAME
+            ]
+
+    @filter.on_llm_request(priority=30)
+    async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+        """为假人事件注入临时游戏状态与动作指南；为普通会话隐藏 mc_action 工具。"""
+        is_avatar = (
+            isinstance(event, AngelAvatarEvent)
+            or event.get_platform_name() == PLATFORM_NAME
+        )
+        if not is_avatar:
+            if req.func_tool is not None:
+                req.func_tool.remove_tool("mc_action")
+                req.func_tool.remove_tool("query_avatar_state")
+            return
+
+        astrbot_id = str(
+            event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
+        ).strip()
+        bot = self.registry.get_bot(astrbot_id)
+        if bot is None:
+            return
+
+        snapshot = self.registry.get_snapshot(astrbot_id)
+        snapshot_text = event.get_extra("angelavatar_snapshot_text")
+        if not isinstance(snapshot_text, str) or not snapshot_text.strip():
+            snapshot_text = format_temp_world_context(snapshot, bot)
+
+        req.extra_user_content_parts.append(TextPart(text=snapshot_text).mark_as_temp())
+        window_sec = int(self._get_action_window_sec())
+        req.system_prompt = (req.system_prompt or "") + format_avatar_system_instruction(
+            bot,
+            window_sec,
+            capabilities_text=snapshot.format_capabilities_prompt(),
+        )
+
+    @filter.command("avatar")
+    async def avatar_status_command(self, event: AstrMessageEvent):
+        """查看当前假人配置与在线连接状态。"""
+        bots = self.registry.list_bots()
+        if not bots:
+            yield event.plain_result("[AngelAvatar] 暂无已配置假人实例。")
+            return
+        lines = ["[AngelAvatar 假人列表]"]
+        for bot in bots:
+            online = "在线" if self.registry.get_connection(bot.astrbot_id) else "离线"
+            state = "启用" if bot.enabled else "停用"
+            lines.append(
+                f"- {bot.display_name} | id={bot.astrbot_id} | persona={bot.persona_id} | {state}/{online}"
+            )
+        yield event.plain_result("\n".join(lines))
