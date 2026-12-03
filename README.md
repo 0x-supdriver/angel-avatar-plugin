@@ -19,11 +19,15 @@
    - 模组上行的聊天与触发式事件会合成为 `AngelAvatarEvent`（`AstrMessageEvent` 子类）推入 AstrBot 主事件队列，天然触发人格系统提示词与「天使之魂」的记忆检索/反思/笔记工具（`angel_remember`、`angel_recall`、`angel_note_read`、`angel_note_create`）。
    - 同时构造与天使之魂兼容的 `event.angelheart_context`（含 `secretary_decision` 检索线索）并显式设置 `angelheart_prompt_rewritten = False`。
    - **冲突隔离**：使用 `MessageType.OTHER_MESSAGE`（避开天使之心的 `GROUP_MESSAGE | PRIVATE_MESSAGE` 群聊监听），并在处理链 `StarRequestSubStage` 阶段自动将 `astrbot_plugin_angel_heart` 从本合成事件的 `plugins_name` 列表中剔除，防止天使之心的防抖扣押、账本重写或长文转图拦截影响假人控制，从而实现与天使之心安全共存。
-4. **单一动作下发工具 `mc_action`（动态能力集 + 任务队列 + 时间窗口）**
-   - 仅注册一个 LLM 工具 `mc_action`（且仅对假人会话暴露，不污染普通 IM 对话）。
-   - **动态能力集**：插件不硬编码动作白名单，改为按 `astrbot_id` 缓存模组上报的 `state_report(kind="capabilities")`，注入 LLM 上下文并做动态能力名校验。
-   - **任务队列与运行态感知**：不再逐条阻塞等待强 ACK，而是通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`、可选 MC tick `start_time`/`end_time`），并消费模组集中上报的 `state_report(kind="runtime")`（`running`/`queued`/`done`/`cooldowns`）回灌给 LLM。
-   - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，单条定时任务同样可嵌套 `actions` 列表，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
+4. **33 项动态能力集 + 本地自主本能层 + 统一动作/查询工具**
+   - 注册 `mc_action`（动作任务队列）与 `query_avatar_state`（按需主动查询）两个工具，不硬编码动作白名单，按 `astrbot_id` 动态缓存模组上报的 `state_report(kind="capabilities")` 并写入 `system_prompt` 命中前缀缓存。
+   - 配套纯服务端模组支持 **Fox Model Loader（YSM 3D 模型）→ 2D 皮肤 → 内置皮肤**三级降级，内置 **3D A\* 寻路**、**坐船钓鱼**、**自适应放风筝/跳劈**、**低血量零延迟保命反射**以及 `telemetry.yml` 空闲退避降级，软兼容 TPA Anywhere、WarpUtils、Curios API 等生态模组。
+   - **任务队列与运行态感知**：通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`、可选 MC tick `start_time`/`end_time`），并消费模组集中上报的 `state_report(kind="runtime")`（`running`/`queued`/`done`/`cooldowns`）回灌给 LLM。
+   - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
+5. **QQ / IM 跨端状态查询与可选远程动作（带安全白名单）**
+   - `cross_platform.enable_im_query`（默认开启）：允许授权 IM 会话通过 `query_avatar_state`（支持 `summary` 缓存摘要及 8 类实时目标）查询假人在 MC 里的实时情况。
+   - `cross_platform.enable_im_remote_action`（**默认关闭**）：仅当开启且 `im_remote_action_whitelist` 非空并命中会话 UMO / 用户 ID 时，才允许在 IM 中远程调用 `mc_action`。
+   - **安全警告**：远程控制容易引发误操作或越权风险，请**仅对本人/可信管理员私聊**配置 `im_remote_action_whitelist`，切勿在公开群聊开放，以免造成游戏内物品损失或建筑破坏。
 
 ---
 
