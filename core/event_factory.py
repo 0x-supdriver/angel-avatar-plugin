@@ -12,9 +12,13 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, Group, Message
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 
-from bridge.instance_registry import BotEntry, WorldSnapshot
-from bridge.protocol import Envelope
-from core.context_builder import (
+try:
+    from ..bridge.instance_registry import BotEntry, WorldSnapshot
+    from ..bridge.protocol import Envelope
+except ImportError:
+    from bridge.instance_registry import BotEntry, WorldSnapshot
+    from bridge.protocol import Envelope
+from .context_builder import (
     ParsedGameInput,
     build_angelheart_context_json,
     format_temp_world_context,

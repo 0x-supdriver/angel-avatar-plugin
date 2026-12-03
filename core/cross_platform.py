@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from bridge.instance_registry import InstanceRegistry
+try:
+    from ..bridge.instance_registry import InstanceRegistry
+except ImportError:
+    from bridge.instance_registry import InstanceRegistry
 
 
 def _normalize_id_set(raw: Any) -> set[str]:

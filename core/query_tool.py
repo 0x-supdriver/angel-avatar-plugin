@@ -10,8 +10,11 @@ from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.astr_agent_context import AstrAgentContext
 
-from bridge.action_dispatcher import ActionDispatcher, ActionValidationError
-from core.cross_platform import resolve_target_bot_id
+try:
+    from ..bridge.action_dispatcher import ActionDispatcher, ActionValidationError
+except ImportError:
+    from bridge.action_dispatcher import ActionDispatcher, ActionValidationError
+from .cross_platform import resolve_target_bot_id
 
 
 def _query_avatar_state_schema() -> dict[str, Any]:

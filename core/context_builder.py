@@ -7,8 +7,12 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from bridge.instance_registry import BotEntry, WorldSnapshot
-from bridge.protocol import MSG_EVENT, MSG_STATE_REPORT, Envelope
+try:
+    from ..bridge.instance_registry import BotEntry, WorldSnapshot
+    from ..bridge.protocol import MSG_EVENT, MSG_STATE_REPORT, Envelope
+except ImportError:
+    from bridge.instance_registry import BotEntry, WorldSnapshot
+    from bridge.protocol import MSG_EVENT, MSG_STATE_REPORT, Envelope
 
 
 HIGH_PRIORITY_EVENTS = frozenset({"chat", "damage", "death"})

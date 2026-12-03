@@ -12,25 +12,25 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, register
 from astrbot.core.agent.message import TextPart
 
-from bridge.action_dispatcher import ActionDispatcher
-from bridge.instance_registry import InstanceRegistry
-from bridge.protocol import DIR_S2C, MSG_ACTION, Envelope, make_envelope
-from bridge.ws_server import BridgeWebSocketServer
-from core.action_tool import McActionTool
-from core.cross_platform import can_im_query, can_im_remote_action
-from core.query_tool import QueryAvatarStateTool
-from core.context_builder import (
+from .bridge.action_dispatcher import ActionDispatcher
+from .bridge.instance_registry import InstanceRegistry
+from .bridge.protocol import DIR_S2C, MSG_ACTION, Envelope, make_envelope
+from .bridge.ws_server import BridgeWebSocketServer
+from .core.action_tool import McActionTool
+from .core.context_builder import (
     format_avatar_system_instruction,
     format_temp_world_context,
     parse_incoming_envelope,
 )
-from core.event_factory import (
+from .core.cross_platform import can_im_query, can_im_remote_action
+from .core.event_factory import (
     PLATFORM_NAME,
     AngelAvatarEvent,
     create_synthetic_event,
     discover_available_astrbot_bots,
     sync_bot_persona,
 )
+from .core.query_tool import QueryAvatarStateTool
 
 ANGEL_HEART_PLUGIN_NAME = "astrbot_plugin_angel_heart"
 
