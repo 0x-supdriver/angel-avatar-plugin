@@ -11,6 +11,7 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.astr_agent_context import AstrAgentContext
 
 from bridge.action_dispatcher import ActionDispatcher, ActionValidationError
+from core.cross_platform import resolve_target_bot_id
 
 
 def _mc_action_schema() -> dict[str, Any]:
@@ -80,6 +81,10 @@ def _mc_action_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
+            "astrbot_id": {
+                "type": "string",
+                "description": "可选，仅跨端远程动作且多假人在线时指定目标假人 astrbot_id；MC 内会话可省略",
+            },
             "actions": {
                 "type": "array",
                 "items": action_task_schema,
@@ -104,6 +109,7 @@ class McActionTool(FunctionTool[AstrAgentContext]):
 
     dispatcher: ActionDispatcher | None = None
     get_window_limit: Callable[[], float] | None = None
+    allow_im_remote_action: Callable[[Any], bool] | None = None
 
     name: str = "mc_action"
     description: str = (
@@ -118,17 +124,29 @@ class McActionTool(FunctionTool[AstrAgentContext]):
             return json.dumps({"ok": False, "error": "动作分发器未初始化"}, ensure_ascii=False)
 
         event = getattr(context.context, "event", None)
-        if event is None or event.get_platform_name() != "angelavatar":
-            return json.dumps(
-                {"ok": False, "error": "mc_action 仅可在 Minecraft 假人会话中调用"},
-                ensure_ascii=False,
-            )
+        if event is None:
+            return json.dumps({"ok": False, "error": "缺少事件上下文"}, ensure_ascii=False)
 
-        astrbot_id = str(
-            event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
-        ).strip()
-        if not astrbot_id:
-            return json.dumps({"ok": False, "error": "无法识别当前假人 astrbot_id"}, ensure_ascii=False)
+        is_mc = event.get_platform_name() == "angelavatar"
+        if is_mc:
+            astrbot_id = str(
+                event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
+            ).strip()
+            if not astrbot_id:
+                return json.dumps({"ok": False, "error": "无法识别当前假人 astrbot_id"}, ensure_ascii=False)
+        else:
+            if not (self.allow_im_remote_action and self.allow_im_remote_action(event)):
+                return json.dumps(
+                    {"ok": False, "error": "当前 IM 会话未获远程控制假人动作权限（默认关闭且需命中白名单）"},
+                    ensure_ascii=False,
+                )
+            resolved_id, err = resolve_target_bot_id(
+                self.dispatcher.registry,
+                str(kwargs.get("astrbot_id") or ""),
+            )
+            if not resolved_id:
+                return json.dumps({"ok": False, "error": err}, ensure_ascii=False)
+            astrbot_id = resolved_id
 
         window_limit = float(self.get_window_limit()) if self.get_window_limit else 60.0
         try:

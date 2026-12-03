@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.astr_agent_context import AstrAgentContext
 
 from bridge.action_dispatcher import ActionDispatcher, ActionValidationError
+from core.cross_platform import resolve_target_bot_id
 
 
 def _query_avatar_state_schema() -> dict[str, Any]:
@@ -20,6 +21,7 @@ def _query_avatar_state_schema() -> dict[str, Any]:
             "target": {
                 "type": "string",
                 "enum": [
+                    "summary",
                     "pose",
                     "vitals",
                     "runtime",
@@ -29,7 +31,11 @@ def _query_avatar_state_schema() -> dict[str, Any]:
                     "world_env",
                     "surroundings",
                 ],
-                "description": "要查询的状态目标类型",
+                "description": "要查询的状态目标类型（summary 返回本地缓存综合摘要，其余向模组实时查询）",
+            },
+            "astrbot_id": {
+                "type": "string",
+                "description": "可选，跨端（如 QQ）查询且多个假人在线时指定目标假人 astrbot_id；单假人在线或 MC 内会话可省略",
             },
             "radius": {
                 "type": "number",
@@ -44,15 +50,16 @@ def _query_avatar_state_schema() -> dict[str, Any]:
 
 @dataclass
 class QueryAvatarStateTool(FunctionTool[AstrAgentContext]):
-    """唯一负责向 Minecraft 模组发起主动状态查询的 LLM 工具。"""
+    """唯一负责向 Minecraft 模组发起主动状态查询的 LLM 工具（支持 MC 内与授权 IM 跨端只读查询）。"""
 
     dispatcher: ActionDispatcher | None = None
+    allow_im_query: Callable[[Any], bool] | None = None
     timeout_sec: float = 5.0
 
     name: str = "query_avatar_state"
     description: str = (
-        "向当前 Minecraft 假人模组主动查询实时状态。"
-        "支持 target: pose / vitals / runtime / hands / hotbar / inventory / world_env / surroundings。"
+        "查询 Minecraft 假人的实时状态或本地缓存摘要。"
+        "支持 target: summary / pose / vitals / runtime / hands / hotbar / inventory / world_env / surroundings。"
     )
     parameters: dict[str, Any] = field(default_factory=_query_avatar_state_schema)
 
@@ -61,19 +68,43 @@ class QueryAvatarStateTool(FunctionTool[AstrAgentContext]):
             return json.dumps({"ok": False, "error": "查询分发器未初始化"}, ensure_ascii=False)
 
         event = getattr(context.context, "event", None)
-        if event is None or event.get_platform_name() != "angelavatar":
+        if event is None:
+            return json.dumps({"ok": False, "error": "缺少事件上下文"}, ensure_ascii=False)
+
+        is_mc = event.get_platform_name() == "angelavatar"
+        if is_mc:
+            astrbot_id = str(
+                event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
+            ).strip()
+            if not astrbot_id:
+                return json.dumps({"ok": False, "error": "无法识别当前假人 astrbot_id"}, ensure_ascii=False)
+        else:
+            if not (self.allow_im_query and self.allow_im_query(event)):
+                return json.dumps(
+                    {"ok": False, "error": "当前会话未开启跨端查询 MC 假人状态权限"},
+                    ensure_ascii=False,
+                )
+            resolved_id, err = resolve_target_bot_id(
+                self.dispatcher.registry,
+                str(kwargs.get("astrbot_id") or ""),
+            )
+            if not resolved_id:
+                return json.dumps({"ok": False, "error": err}, ensure_ascii=False)
+            astrbot_id = resolved_id
+
+        target = str(kwargs.get("target") or "").strip().lower()
+        if target == "summary":
+            snap = self.dispatcher.registry.get_snapshot(astrbot_id)
             return json.dumps(
-                {"ok": False, "error": "query_avatar_state 仅可在 Minecraft 假人会话中调用"},
+                {
+                    "ok": True,
+                    "astrbot_id": astrbot_id,
+                    "target": "summary",
+                    "summary": snap.format_compact_summary(),
+                },
                 ensure_ascii=False,
             )
 
-        astrbot_id = str(
-            event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
-        ).strip()
-        if not astrbot_id:
-            return json.dumps({"ok": False, "error": "无法识别当前假人 astrbot_id"}, ensure_ascii=False)
-
-        target = str(kwargs.get("target") or "").strip()
         params: dict[str, Any] = {}
         if kwargs.get("radius") is not None:
             params["radius"] = kwargs["radius"]

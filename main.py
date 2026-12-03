@@ -17,6 +17,7 @@ from bridge.instance_registry import InstanceRegistry
 from bridge.protocol import DIR_S2C, MSG_ACTION, Envelope, make_envelope
 from bridge.ws_server import BridgeWebSocketServer
 from core.action_tool import McActionTool
+from core.cross_platform import can_im_query, can_im_remote_action
 from core.query_tool import QueryAvatarStateTool
 from core.context_builder import (
     format_avatar_system_instruction,
@@ -73,9 +74,11 @@ class AngelAvatarPlugin(Star):
         self._mc_action_tool = McActionTool(
             dispatcher=self.dispatcher,
             get_window_limit=self._get_action_window_sec,
+            allow_im_remote_action=lambda ev: can_im_remote_action(ev, self.config),
         )
         self._query_state_tool = QueryAvatarStateTool(
             dispatcher=self.dispatcher,
+            allow_im_query=lambda ev: can_im_query(ev, self.config),
         )
         self.context.add_llm_tools(self._mc_action_tool, self._query_state_tool)
 
@@ -311,9 +314,26 @@ class AngelAvatarPlugin(Star):
             or event.get_platform_name() == PLATFORM_NAME
         )
         if not is_avatar:
+            allow_query = can_im_query(event, self.config)
+            allow_remote = can_im_remote_action(event, self.config)
             if req.func_tool is not None:
-                req.func_tool.remove_tool("mc_action")
-                req.func_tool.remove_tool("query_avatar_state")
+                if not allow_query:
+                    req.func_tool.remove_tool("query_avatar_state")
+                if not allow_remote:
+                    req.func_tool.remove_tool("mc_action")
+            online_ids = self.registry.list_online_ids()
+            if (allow_query or allow_remote) and online_ids:
+                bot_desc = ", ".join(
+                    f"{b.display_name}(astrbot_id={b.astrbot_id})"
+                    for b in self.registry.list_bots()
+                    if b.astrbot_id in online_ids
+                )
+                hint = f"[跨端 MC 化身在线] 当前在线假人: {bot_desc}。"
+                if allow_query:
+                    hint += " 用户询问游戏内情况时可调用 query_avatar_state 查询。"
+                if allow_remote:
+                    hint += " 当前会话已获白名单授权，必要时可调用 mc_action 远程下发指令。"
+                req.extra_user_content_parts.append(TextPart(text=hint).mark_as_temp())
             return
 
         astrbot_id = str(
