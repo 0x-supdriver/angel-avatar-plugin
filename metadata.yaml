@@ -1,9 +1,30 @@
 name: astrbot_plugin_angel_avatar
 display_name: 天使化身桥接插件
-desc: "通过 WebSocket 桥接 Minecraft「天使化身」模组与 AstrBot 人格、记忆与决策系统（兼容天使之魂，隔离天使之心）"
+short_desc: "将 AstrBot 人格与「天使之魂」长期记忆接入 Minecraft（26.1.2 NeoForge）假人实体，支持多假人协同、动态动作队列与实时状态查询。"
+desc: |
+  ## 天使化身桥接插件（Angel Avatar）
+
+  将你的 AstrBot AI 人格带入 Minecraft 世界！本插件为模组「天使化身（`angelavatar`）」的配套桥接端，通过 WebSocket 长连接把游戏内的聊天、事件与世界状态接入 AstrBot 主管线，让假人带着完整的人格与长期记忆在游戏里与你同行。
+
+  > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge）** 配套模组，AstrBot 版本要求 `>=4.24,<5`。
+
+  ### 核心特性
+  - **人格与记忆原生联动**：走 AstrBot 主事件管道，天然兼容「天使之魂（`astrbot_plugin_angel_memory`）」长期记忆与笔记系统；同时自动隔离「天使之心（`astrbot_plugin_angel_heart`）」，共存无冲突。
+  - **单插件多假人**：自动扫描 AstrBot 可用人格并生成唯一 `astrbot_id`，配置面板即唯一事实源，支持同时挂载多个不同人格的假人。
+  - **动态能力与高效调度**：自动同步模组实时启用的能力集并注入系统提示词（命中前缀缓存），提供统一的 `mc_action`（支持动作队列预输入与定时窗口）和 `query_avatar_state`（按需主动查询）工具，不污染普通 IM 会话。
+  - **省 Token 与防污染兜底**：状态上报静默缓存且不落对话历史，内置受击防风暴冷却、视野触发开关与握手限流协商，防止刷爆额度或让游戏数值污染长期记忆。
+
+  ---
+
+  ### 安装后快速上手（3 步）
+  1. **配置插件**：点击本插件卡片的「配置」，填写一个自定义的 `ws_token`（默认监听 `0.0.0.0:6199`，根路径 `/`），并在 `bots` 列表中确认或自定义每个假人的 `astrbot_id` 与绑定人格后保存。
+  2. **对接 MC 模组**：在 Minecraft 26.1.2（NeoForge）服务端模组配置中填入相同的 `astrbot_url`（如 `ws://127.0.0.1:6199`）、`astrbot_id` 与 `astrbot_token`。
+  3. **白名单检查（重要）**：如果你的 AstrBot 开启了「全局会话白名单（`enable_id_white_list`）」，请将 `astrbot_id` 或完整会话 ID `angelavatar:OtherMessage:<astrbot_id>` 加入白名单。
+
+  > 调试提示：在任意聊天窗口发送 `/avatar` 即可查看当前已配置的假人列表与在线状态。
 version: 0.1.0
 author: sis-shen
 repo: https://github.com/sis-shen/angel-avatar-plugin
 astrbot_version: ">=4.24,<5"
 category: 工具
-tags: [minecraft, avatar, ai, angel]
+tags: [minecraft, neoforge, avatar, ai, angel]
