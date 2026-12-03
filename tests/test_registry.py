@@ -163,11 +163,17 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(snap.apply_state_report("pose", {"x": 1.0, "y": 64.0, "z": 1.0, "dim": "overworld"}, seq=1))
 
-    async def test_high_priority_bypasses_rate_limit(self) -> None:
+    async def test_high_priority_and_damage_storm_guard(self) -> None:
         reg = InstanceRegistry()
-        self.assertTrue(reg.should_trigger_pipeline("bot_001", high_priority=False, min_interval_sec=10.0))
-        self.assertFalse(reg.should_trigger_pipeline("bot_001", high_priority=False, min_interval_sec=10.0))
-        self.assertTrue(reg.should_trigger_pipeline("bot_001", high_priority=True, min_interval_sec=10.0))
+        # 普通事件受 min_interval_sec 节流
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", event_name="join", min_interval_sec=10.0))
+        self.assertFalse(reg.should_trigger_pipeline("bot_001", event_name="leave", min_interval_sec=10.0))
+        # chat / death 免冷却
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", event_name="chat", min_interval_sec=10.0))
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", event_name="death", min_interval_sec=10.0))
+        # damage 独立防风暴冷却：首次放行，短时间内连续受击被节流
+        self.assertTrue(reg.should_trigger_pipeline("bot_001", event_name="damage", damage_cooldown_sec=2.5))
+        self.assertFalse(reg.should_trigger_pipeline("bot_001", event_name="damage", damage_cooldown_sec=2.5))
 
 
 if __name__ == "__main__":

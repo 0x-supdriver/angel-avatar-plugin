@@ -195,6 +195,7 @@ def build_auth_result(
     astrbot_id: str = "",
     error: str = "",
     server_tick_ms: int = 50,
+    plugin_policy: dict[str, Any] | None = None,
 ) -> Envelope:
     payload: dict[str, Any] = {
         "ok": ok,
@@ -203,6 +204,8 @@ def build_auth_result(
     }
     if astrbot_id:
         payload["astrbot_id"] = astrbot_id
+    if plugin_policy is not None and ok:
+        payload["plugin_policy"] = dict(plugin_policy)
     if error:
         payload["error"] = error
     return make_envelope(MSG_AUTH_RESULT, payload, direction=DIR_S2C)

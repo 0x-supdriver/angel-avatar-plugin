@@ -35,10 +35,22 @@
     "hint": "限制 mc_action 工具下发的相对延时、绝对时间戳及动作链总等待时长上限，默认 60 秒。"
   },
   "event_rate_limit_sec": {
-    "description": "事件触发最小间隔（秒）",
+    "description": "普通事件触发最小间隔（秒）",
     "type": "float",
     "default": 1.5,
-    "hint": "同一假人接收高频游戏状态/事件触发 LLM 思考的最小冷却秒数（玩家聊天消息不受非聊天状态节流阻塞）。"
+    "hint": "同一假人接收 join/leave 等普通事件触发 LLM 思考的最小冷却秒数。"
+  },
+  "damage_cooldown_sec": {
+    "description": "受击事件触发最小冷却（秒）",
+    "type": "float",
+    "default": 2.5,
+    "hint": "防止假人踩火/岩浆/仙人掌持续掉血时每 0.5s 高频刷爆 LLM，默认 2.5 秒。"
+  },
+  "trigger_on_sight_player": {
+    "description": "视野玩家变化时主动触发思考",
+    "type": "bool",
+    "default": false,
+    "hint": "默认关闭（仅静默更新快照，避免玩家频繁进出视野烧 token 及污染记忆）；开启后受普通事件冷却控制。"
   },
   "bypass_angelheart": {
     "description": "隔离天使之心拦截",

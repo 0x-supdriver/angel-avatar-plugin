@@ -49,6 +49,7 @@ def parse_incoming_envelope(
     snapshot: WorldSnapshot,
     *,
     bot_player_id: str = "",
+    trigger_on_sight_player: bool = False,
 ) -> ParsedGameInput:
     """解析 mod 上报的 event / state_report 并更新快照。"""
     payload = envelope.payload
@@ -119,13 +120,16 @@ def parse_incoming_envelope(
         ).strip()
         sender_id = str(data_dict.get("sender_id") or f"mc_event:{event_name}").strip()
         summary = _format_non_chat_event(event_name, data_dict)
+        should_trigger = True
+        if event_name == "sight_player" and not trigger_on_sight_player:
+            should_trigger = False
         return ParsedGameInput(
             prompt_text=summary,
             sender_id=sender_id,
             sender_name=sender_name,
             event_name=event_name,
             is_chat=False,
-            should_trigger=True,
+            should_trigger=should_trigger,
         )
 
     return ParsedGameInput(
@@ -191,6 +195,24 @@ def build_angelheart_context_json(
             keywords.append(cleaned)
         if len(keywords) >= 6:
             break
+
+    # 非聊天/纯世界状态事件不把原始坐标/数值 JSON 塞进 chat_records 或 facts，避免污染天使之魂长期记忆库
+    if parsed.event_name.startswith("state_"):
+        context_obj = {
+            "chat_records": [],
+            "secretary_decision": {
+                "should_reply": True,
+                "is_questioned": False,
+                "is_interesting": False,
+                "topic": "Minecraft:游戏状态",
+                "reply_target": "",
+                "entities": [bot.display_name],
+                "facts": [],
+                "keywords": ["Minecraft"],
+                "reply_strategy": "仅结合当前临时游戏状态决定动作，不记录环境数值到长期记忆",
+            },
+        }
+        return json.dumps(context_obj, ensure_ascii=False)
 
     context_obj = {
         "chat_records": [

@@ -140,6 +140,14 @@ class AngelAvatarPlugin(Star):
         except Exception as exc:
             logger.debug(f"[angel_avatar] 白名单状态检查失败: {exc}")
 
+    def _get_plugin_policy(self) -> dict[str, Any]:
+        return {
+            "event_rate_limit_sec": float(self.config.get("event_rate_limit_sec", 1.5) or 0.0),
+            "damage_cooldown_sec": float(self.config.get("damage_cooldown_sec", 2.5) or 0.0),
+            "trigger_on_sight_player": bool(self.config.get("trigger_on_sight_player", False)),
+            "action_time_window_sec": int(self._get_action_window_sec()),
+        }
+
     async def _ensure_ws_server(self) -> None:
         host = str(self.config.get("ws_host") or "0.0.0.0").strip() or "0.0.0.0"
         port = int(self.config.get("ws_port") or 6199)
@@ -165,6 +173,7 @@ class AngelAvatarPlugin(Star):
             dispatcher=self.dispatcher,
             on_game_event=self._handle_game_envelope,
             logger=logger,
+            policy_provider=self._get_plugin_policy,
         )
         self._ws_host = host
         self._ws_port = port
@@ -239,15 +248,19 @@ class AngelAvatarPlugin(Star):
             envelope,
             snapshot,
             bot_player_id=player_id,
+            trigger_on_sight_player=bool(self.config.get("trigger_on_sight_player", False)),
         )
         if not parsed.should_trigger or not parsed.prompt_text:
             return
 
         min_interval = float(self.config.get("event_rate_limit_sec", 1.5) or 0.0)
+        damage_cooldown = float(self.config.get("damage_cooldown_sec", 2.5) or 0.0)
         if not self.registry.should_trigger_pipeline(
             astrbot_id,
-            high_priority=parsed.is_high_priority,
+            event_name=parsed.event_name,
             min_interval_sec=min_interval,
+            damage_cooldown_sec=damage_cooldown,
+            high_priority=parsed.is_high_priority,
         ):
             return
 

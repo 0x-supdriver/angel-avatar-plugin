@@ -335,6 +335,7 @@ class InstanceRegistry:
         self._connections: dict[str, LiveConnection] = {}
         self._snapshots: dict[str, WorldSnapshot] = {}
         self._last_trigger_ts: dict[str, float] = {}
+        self._last_damage_trigger_ts: dict[str, float] = {}
 
     def sync_from_config(
         self,
@@ -502,14 +503,27 @@ class InstanceRegistry:
         self,
         astrbot_id: str,
         *,
-        high_priority: bool,
-        min_interval_sec: float,
+        event_name: str = "",
+        min_interval_sec: float = 1.5,
+        damage_cooldown_sec: float = 2.5,
+        high_priority: bool = False,
     ) -> bool:
-        """判断当前上行消息是否应触发一次主管道 LLM 思考（高优事件如 chat/damage/death 免冷却放行）。"""
-        if high_priority:
-            self._last_trigger_ts[astrbot_id] = time.monotonic()
-            return True
+        """判断当前上行事件是否应触发主管道 LLM 思考（含受击防风暴冷却）。"""
+        ev = (event_name or "").strip().lower()
         now = time.monotonic()
+
+        if ev == "chat" or ev == "death" or (high_priority and ev != "damage"):
+            self._last_trigger_ts[astrbot_id] = now
+            return True
+
+        if ev == "damage":
+            last_dmg = self._last_damage_trigger_ts.get(astrbot_id, 0.0)
+            if now - last_dmg < max(0.0, damage_cooldown_sec):
+                return False
+            self._last_damage_trigger_ts[astrbot_id] = now
+            self._last_trigger_ts[astrbot_id] = now
+            return True
+
         last = self._last_trigger_ts.get(astrbot_id, 0.0)
         if now - last < max(0.0, min_interval_sec):
             return False

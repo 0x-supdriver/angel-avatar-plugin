@@ -46,6 +46,7 @@ class BridgeWebSocketServer:
         on_game_event: EventCallback,
         logger: Any,
         auth_timeout_sec: float = 10.0,
+        policy_provider: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -55,6 +56,7 @@ class BridgeWebSocketServer:
         self.on_game_event = on_game_event
         self.logger = logger
         self.auth_timeout_sec = auth_timeout_sec
+        self.policy_provider = policy_provider
 
         self._app: web.Application | None = None
         self._runner: web.AppRunner | None = None
@@ -213,7 +215,10 @@ class BridgeWebSocketServer:
             },
         )
         await self.registry.register_connection(conn)
-        await ws.send_str(build_auth_result(ok=True, astrbot_id=astrbot_id).to_json())
+        policy = self.policy_provider() if self.policy_provider else None
+        await ws.send_str(
+            build_auth_result(ok=True, astrbot_id=astrbot_id, plugin_policy=policy).to_json()
+        )
         self.logger.info(
             f"[angel_avatar] 假人 '{astrbot_id}'({bot.display_name}) 鉴权接入成功"
         )

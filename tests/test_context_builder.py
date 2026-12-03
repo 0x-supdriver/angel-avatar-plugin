@@ -91,10 +91,29 @@ class ContextBuilderTests(unittest.TestCase):
             {"event": "sight_player", "data": {"players": ["Alice", "Bob"]}},
             direction=DIR_C2S,
         )
+        # 默认不触发 LLM（防玩家频繁进出视野烧 token 及污染记忆），仅静默更新事件缓存
+        parsed_default = parse_incoming_envelope(self.bot, env, self.snapshot)
+        self.assertFalse(parsed_default.should_trigger)
+        self.assertEqual(len(self.snapshot.recent_events), 1)
+
+        parsed_opt_in = parse_incoming_envelope(
+            self.bot, env, self.snapshot, trigger_on_sight_player=True
+        )
+        self.assertTrue(parsed_opt_in.should_trigger)
+        self.assertFalse(parsed_opt_in.is_high_priority)
+        self.assertIn("Alice, Bob", parsed_opt_in.prompt_text)
+
+    def test_state_triggered_excludes_raw_telemetry_from_angelmemory_context(self) -> None:
+        env = make_envelope(
+            MSG_STATE_REPORT,
+            {"kind": "pose", "seq": 11, "reason": "triggered", "data": {"x": 99.0, "y": 64.0, "z": 12.0}},
+            direction=DIR_C2S,
+        )
         parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
         self.assertTrue(parsed.should_trigger)
-        self.assertFalse(parsed.is_high_priority)
-        self.assertIn("Alice, Bob", parsed.prompt_text)
+        ctx = json.loads(build_angelheart_context_json(self.bot, parsed, self.snapshot))
+        self.assertEqual(ctx["chat_records"], [])
+        self.assertEqual(ctx["secretary_decision"]["facts"], [])
 
     def test_capabilities_in_system_prompt_not_temp_context(self) -> None:
         self.snapshot.apply_state_report(
