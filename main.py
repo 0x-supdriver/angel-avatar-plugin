@@ -48,10 +48,10 @@ def _plugin_version() -> str:
 
 @register(
     "astrbot_plugin_angel_avatar",
-    "sis-shen",
+    "0x-supdriver",
     "把 Minecraft 假人接入 AstrBot 人格与记忆系统（兼容天使之魂，隔离天使之心）",
     _plugin_version(),
-    "https://github.com/sis-shen/angel-avatar-plugin",
+    "https://github.com/0x-supdriver/angel-avatar-plugin",
 )
 class AngelAvatarPlugin(Star):
     """天使化身 AstrBot 桥接插件。"""
