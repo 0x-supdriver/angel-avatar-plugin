@@ -141,15 +141,38 @@ astrbot_id: <填写你在插件配置面板 bots 列表中看到的 astrbot_id>
 
 ---
 
-## 测试
+## 遇到问题
 
-使用 Python 标准库 `unittest` 运行单元测试：
+**模组连不上或鉴权被拒**：确认插件配置了非空 `ws_token` 且与模组 `astrbot_token` 一致；检查模组 `astrbot_id` 是否在插件配置面板 `bots` 列表中且处于启用状态，端口默认 `6199`（根路径 `/`）。
+
+**假人收到游戏聊天但没反应**：如果 AstrBot 开启了「全局会话白名单（`enable_id_white_list`）」，记得把 `astrbot_id` 或 `angelavatar:OtherMessage:<astrbot_id>` 加入白名单。
+
+**动作下发失败**：确认模组已完成建连并上报 `capabilities`，且对应能力在模组侧处于启用状态；定时任务需落在 `action_time_window_sec`（默认 60 秒）内。
+
+**QQ 里远程下发动作被拒**：`cross_platform.enable_im_remote_action` 默认关闭且强制校验白名单，请确认已开启并在 `im_remote_action_whitelist` 中填写了当前私聊 UMO 或用户 ID。
+
+**查看在线状态**：在任意聊天窗口发送 `/avatar` 即可核对已配置假人与实时连接状态。
+
+## 开发与测试
+
+技术调研文档见 [天使之心联动机制调查](docs/天使之心联动机制调查.md)。使用 Python 标准库 `unittest` 运行单元测试：
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-## 文档与许可
+## 许可证
 
-- [天使之心联动机制调查](docs/天使之心联动机制调查.md)
-- MIT，见 [LICENSE](LICENSE)。集成第三方插件只走事件契约与工具调用，不拷贝其源码。
+[MIT License](LICENSE)
+
+本插件与第三方插件的联动仅通过 AstrBot 事件契约与工具接口完成，不拷贝、不直接导入第三方插件源码。
+
+## 致谢
+
+- [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 强大而开放的聊天机器人框架
+- [天使之魂 (astrbot_plugin_angel_memory)](https://github.com/kawayiYokami/astrbot_plugin_angel_memory) 与 [天使之心 (astrbot_plugin_angel_heart)](https://github.com/kawayiYokami/astrbot_plugin_angel_heart)（作者 `kawayiYokami`）— 赋予 AI 温度与长期记忆的生态标杆
+- 所有愿意把 AI 人格带进方块世界一起冒险的人
+
+---
+
+让熟悉的人格，走进同一个方块世界。Angel Avatar Plugin
