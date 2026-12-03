@@ -7,6 +7,8 @@ desc: |
   将你的 AstrBot AI 人格带入 Minecraft 世界！本插件为纯服务端模组「天使化身（`angelavatar`）」的配套桥接端，通过 WebSocket 长连接把游戏内的聊天、事件与世界状态接入 AstrBot 主管线，让假人带着完整的人格与长期记忆在游戏里与你同行。
 
   > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge）** 配套模组，AstrBot 版本要求 `>=4.24,<5`。
+  >
+  > **AI 辅助开发声明**：本插件代码与文档由作者主导架构与审查，并借助 AI 编程助手辅助生成。
 
   ### 配套模组与插件核心特色
   - **跨平台同一人格“真·替身”**：走 AstrBot 主事件管道，天然兼容「天使之魂（`astrbot_plugin_angel_memory`）」长期记忆与笔记系统，同时自动隔离「天使之心（`astrbot_plugin_angel_heart`）」避免冲突；模组支持 **Fox Model Loader（YSM 3D 模型）→ 指定 2D 皮肤 → 内置皮肤** 三级自动降级。
