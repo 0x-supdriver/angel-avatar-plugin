@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -158,6 +159,26 @@ def extract_astrbot_id(payload: dict[str, Any]) -> str:
     """从 auth payload 中读取唯一事实源 astrbot_id。"""
     val = payload.get("astrbot_id")
     return val.strip() if isinstance(val, str) and val.strip() else ""
+
+
+def generate_ws_token() -> str:
+    """生成默认的高强度随机鉴权 Token。"""
+    return secrets.token_urlsafe(24)
+
+
+def validate_port(port: Any, default: int = 6199) -> tuple[int, str | None]:
+    """校验端口号有效性（1024~65535）；留空或 None 时静默使用默认值。"""
+    if port is None or (isinstance(port, str) and not port.strip()):
+        return default, None
+    try:
+        if isinstance(port, bool):
+            raise ValueError("bool")
+        val = int(port)
+    except (TypeError, ValueError):
+        return default, f"端口号 {port!r} 不是有效整数，已回退默认端口 {default}"
+    if not (1024 <= val <= 65535):
+        return default, f"端口号 {val} 超出有效范围 (1024~65535)，已回退默认端口 {default}"
+    return val, None
 
 
 def verify_token(expected_token: str, provided_token: Any) -> bool:

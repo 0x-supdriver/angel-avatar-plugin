@@ -1,12 +1,12 @@
 name: astrbot_plugin_angel_avatar
-display_name: 天使化身桥接插件
-short_desc: "将 AstrBot 人格与「天使之魂」长期记忆接入 Minecraft（26.1.2 NeoForge）3D 假人，支持低 Token 长线陪伴与 QQ 跨端状态查询。"
+display_name: 天使化身
+short_desc: "Minecraft（26.1.2 NeoForge）天使化身模组桥接插件：将 AstrBot 人格与「天使之魂」长期记忆接入 3D 假人，支持低 Token 陪伴与 QQ 跨端状态查询。"
 desc: |
-  ## 天使化身桥接插件（Angel Avatar）
+  ## 天使化身（Angel Avatar 桥接插件）
 
-  将你的 AstrBot AI 人格带入 Minecraft 世界！本插件为纯服务端模组「天使化身（`angelavatar`）」的配套桥接端，通过 WebSocket 长连接把游戏内的聊天、事件与世界状态接入 AstrBot 主管线，让假人带着完整的人格与长期记忆在游戏里与你同行。
+  将你的 AstrBot AI 人格带入 Minecraft 世界！本插件为轻量化双端模组「天使化身（`angelavatar`，**客户端与服务端均需安装**）」的配套桥接端，通过 WebSocket 长连接把游戏内的聊天、事件与世界状态接入 AstrBot 主管线，让假人带着完整的人格与长期记忆在游戏里与你同行。
 
-  > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge）** 配套模组，AstrBot 版本要求 `>=4.24,<5`。
+  > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，双端安装）** 配套模组，AstrBot 版本要求 `>=4.24,<5`。
   >
   > **AI 辅助开发声明**：本插件代码与文档由作者主导架构与审查，并借助 AI 编程助手辅助生成。
 
@@ -21,8 +21,8 @@ desc: |
   ---
 
   ### 安装后快速上手（3 步）
-  1. **配置插件**：点击本插件卡片的「配置」，填写自定义的 `ws_token`（默认监听 `0.0.0.0:6199`，根路径 `/`），并在 `bots` 列表中确认或自定义每个假人的 `astrbot_id` 与绑定人格后保存。
-  2. **对接 MC 模组**：在 Minecraft 26.1.2（NeoForge）服务端模组配置中填入相同的 `astrbot_url`（如 `ws://127.0.0.1:6199`）、`astrbot_id` 与 `astrbot_token`。
+  1. **打开独立配置页**：在 AstrBot 左侧导航栏打开 **「天使化身」** 管理页，复制插件自动生成的 `ws_token`（可自定义修改或一键重新随机生成），并确认假人列表中的全局唯一 `astrbot_id` 与绑定人格。
+  2. **对接 MC 模组**：在 Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）模组配置中填入相同的 `astrbot_url`（如 `ws://127.0.0.1:6199`）、`astrbot_id` 与 `astrbot_token`。
   3. **白名单检查（重要）**：如果你的 AstrBot 开启了「全局会话白名单（`enable_id_white_list`）」，请将 `astrbot_id` 或完整会话 ID `angelavatar:OtherMessage:<astrbot_id>` 加入白名单。
 
   > 调试提示：在任意聊天窗口发送 `/avatar` 即可查看当前已配置的假人列表与在线状态。
@@ -32,3 +32,8 @@ repo: https://github.com/0x-supdriver/angel-avatar-plugin
 astrbot_version: ">=4.24,<5"
 category: 工具
 tags: [minecraft, neoforge, avatar, ai, angel]
+
+views:
+  - name: avatar-panel
+    title: 天使化身
+    description: 管理 MC 假人绑定、鉴权 Token、限流与跨端配置

@@ -118,7 +118,23 @@ class ContextBuilderTests(unittest.TestCase):
     def test_capabilities_in_system_prompt_not_temp_context(self) -> None:
         self.snapshot.apply_state_report(
             "capabilities",
-            {"capabilities": [{"name": "move", "description": "移动", "channel": "LOCOMOTION", "parameters": {}}]},
+            {
+                "capabilities": [
+                    {
+                        "name": "move",
+                        "description": "移动",
+                        "channel": "LOCOMOTION",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "x": {"type": "number"},
+                                "mode": {"type": "string", "enum": ["walk", "sprint"]},
+                            },
+                            "required": ["x"],
+                        },
+                    }
+                ]
+            },
             seq=1,
         )
         temp_ctx = format_temp_world_context(self.snapshot, self.bot)
@@ -130,7 +146,40 @@ class ContextBuilderTests(unittest.TestCase):
             capabilities_text=self.snapshot.format_capabilities_prompt(),
         )
         self.assertIn("[当前假人已启用能力", sys_prompt)
-        self.assertIn("move [LOCOMOTION]", sys_prompt)
+        self.assertIn("move(x*:number, mode?:string[walk|sprint]) [LOCOMOTION]: 移动", sys_prompt)
+        self.assertNotIn('"properties"', sys_prompt)
+
+    def test_inline_damage_context_updates_snapshot_and_prompt(self) -> None:
+        env = make_envelope(
+            MSG_EVENT,
+            {
+                "event": "damage",
+                "data": {
+                    "source": "mob",
+                    "attacker": "Zombie",
+                    "amount": 3.0,
+                    "health_after": 14.0,
+                    "max_hp": 20.0,
+                    "food": 18,
+                    "armor": 6,
+                    "nearby": [
+                        {"name": "Zombie", "type": "minecraft:zombie", "dist": 2.1},
+                        {"name": "Dev", "type": "minecraft:player", "dist": 4.5},
+                    ],
+                },
+            },
+            direction=DIR_C2S,
+        )
+        parsed = parse_incoming_envelope(self.bot, env, self.snapshot)
+        self.assertTrue(parsed.should_trigger)
+        self.assertIn("Zombie", parsed.prompt_text)
+        self.assertIn("14.0/20.0", parsed.prompt_text)
+        self.assertIn("饱食18/20", parsed.prompt_text)
+        self.assertIn("护甲6", parsed.prompt_text)
+        self.assertIn("Zombie(2.1m), Dev(4.5m)", parsed.prompt_text)
+        self.assertEqual(self.snapshot.vitals.get("hp"), 14.0)
+        self.assertEqual(self.snapshot.vitals.get("armor"), 6)
+        self.assertEqual(len(self.snapshot.nearby_entities), 2)
 
 
 if __name__ == "__main__":

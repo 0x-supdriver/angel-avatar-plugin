@@ -3,7 +3,12 @@
 import json
 import unittest
 
-from bridge.instance_registry import InstanceRegistry, LiveConnection
+from bridge.instance_registry import (
+    InstanceRegistry,
+    LiveConnection,
+    generate_default_astrbot_id,
+    validate_mc_id,
+)
 
 
 class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
@@ -22,6 +27,9 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         for item in cfg["bots"]:
             self.assertEqual(item["__template_key"], "bot")
             self.assertTrue(item["astrbot_id"].startswith("bot_"))
+            ok, err = validate_mc_id(item["astrbot_id"])
+            self.assertTrue(ok, err)
+            self.assertLessEqual(len(item["astrbot_id"]), 16)
 
         # 用户在配置面板自行修改 astrbot_id，插件重启/保存配置后应保留用户修改作为唯一事实源
         cfg["bots"][0]["astrbot_id"] = "custom_bot_001"
@@ -174,6 +182,25 @@ class InstanceRegistryTests(unittest.IsolatedAsyncioTestCase):
         # damage 独立防风暴冷却：首次放行，短时间内连续受击被节流
         self.assertTrue(reg.should_trigger_pipeline("bot_001", event_name="damage", damage_cooldown_sec=2.5))
         self.assertFalse(reg.should_trigger_pipeline("bot_001", event_name="damage", damage_cooldown_sec=2.5))
+
+    def test_mc_id_validation_and_generation(self) -> None:
+        # 合法 MC 玩家 ID（3~16 位 ASCII 字母/数字/下划线）
+        for valid in ("abc", "Bot_01", "Angel_Avatar_16", "a" * 16):
+            ok, err = validate_mc_id(valid)
+            self.assertTrue(ok, f"{valid} should be valid: {err}")
+
+        # 非法 ID：中文、超长(>16)、过短(<3)、连字符、空格
+        for invalid in ("", "ab", "a" * 17, "小天使", "bot_中文", "bot-01", "bot 01", "bot@1"):
+            ok, _ = validate_mc_id(invalid)
+            self.assertFalse(ok, f"{invalid!r} should be invalid")
+
+        # 随机生成器在各种种子（含中文、超长英文、空串、符号）下均须生成合法 <=16 位 MC ID
+        for seed in ("", "default", "林小汐", "mc_avatar_very_long_persona_name", "测试-123!@#"):
+            gid = generate_default_astrbot_id(seed)
+            ok, err = validate_mc_id(gid)
+            self.assertTrue(ok, f"generated {gid!r} from {seed!r} invalid: {err}")
+            self.assertLessEqual(len(gid), 16)
+            self.assertTrue(gid.isascii())
 
 
 if __name__ == "__main__":

@@ -123,6 +123,11 @@ def parse_incoming_envelope(
             or "Minecraft世界"
         ).strip()
         sender_id = str(data_dict.get("sender_id") or f"mc_event:{event_name}").strip()
+
+        # 消费模组在 damage 事件中内联的 vitals 与 nearby 实体，避免 LLM 二次调用 query_avatar_state
+        if event_name == "damage":
+            _merge_inline_damage_snapshot(snapshot, data_dict)
+
         summary = _format_non_chat_event(event_name, data_dict)
         should_trigger = True
         if event_name == "sight_player" and not trigger_on_sight_player:
@@ -146,12 +151,52 @@ def parse_incoming_envelope(
     )
 
 
+def _merge_inline_damage_snapshot(snapshot: WorldSnapshot, data: dict[str, Any]) -> None:
+    """将模组 damage 事件内联的血量/饱食/护甲与 8 格内实体同步回本地快照。"""
+    hp = data.get("health_after", data.get("health"))
+    if isinstance(hp, (int, float)):
+        snapshot.vitals["hp"] = hp
+    if isinstance(data.get("max_hp"), (int, float)):
+        snapshot.vitals["max_hp"] = data["max_hp"]
+    if isinstance(data.get("food"), (int, float)):
+        snapshot.vitals["food"] = data["food"]
+    if isinstance(data.get("armor"), (int, float)):
+        snapshot.vitals["armor"] = data["armor"]
+    nearby = data.get("nearby")
+    if isinstance(nearby, list):
+        snapshot.nearby_entities = [dict(e) for e in nearby if isinstance(e, dict)]
+
+
+def _format_inline_nearby(nearby: Any) -> str:
+    if not isinstance(nearby, list) or not nearby:
+        return ""
+    items: list[str] = []
+    for ent in nearby[:5]:
+        if not isinstance(ent, dict):
+            continue
+        name = ent.get("name") or ent.get("type") or "unknown"
+        dist = ent.get("dist")
+        items.append(f"{name}({dist:.1f}m)" if isinstance(dist, (int, float)) else str(name))
+    return ", ".join(items)
+
+
 def _format_non_chat_event(event_name: str, data: dict[str, Any]) -> str:
     if event_name == "damage":
-        src = data.get("source") or data.get("attacker") or "未知来源"
+        src = data.get("attacker") or data.get("source") or "未知来源"
         amount = data.get("amount", "?")
         hp = data.get("health_after", data.get("health", "?"))
-        return f"[MC事件:受击] 受到来自 {src} 的 {amount} 点伤害，当前生命 {hp}"
+        max_hp = data.get("max_hp")
+        hp_str = f"{hp}/{max_hp}" if max_hp is not None else f"{hp}"
+        extras: list[str] = []
+        if data.get("food") is not None:
+            extras.append(f"饱食{data['food']}/20")
+        if data.get("armor") is not None:
+            extras.append(f"护甲{data['armor']}")
+        nearby_str = _format_inline_nearby(data.get("nearby"))
+        if nearby_str:
+            extras.append(f"8格内实体: {nearby_str}")
+        extra_tail = f"（{', '.join(extras)}）" if extras else ""
+        return f"[MC事件:受击] 受到来自 {src} 的 {amount} 点伤害，当前生命 {hp_str}{extra_tail}"
     if event_name == "death":
         cause = data.get("message") or data.get("source") or "未知原因"
         return f"[MC事件:死亡] 假人已死亡（{cause}）"
@@ -250,8 +295,15 @@ def format_temp_world_context(snapshot: WorldSnapshot, bot: BotEntry) -> str:
     parts.append(snapshot.format_compact_summary())
     if snapshot.recent_events:
         recent_lines = []
-        for ev in list(snapshot.recent_events)[-4:]:
-            recent_lines.append(f"  - {ev['event']}: {json.dumps(ev['data'], ensure_ascii=False)}")
+        for ev in list(snapshot.recent_events)[-3:]:
+            ev_name = str(ev.get("event") or "event")
+            ev_data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+            if ev_name == "chat":
+                sender = ev_data.get("sender_name") or ev_data.get("sender") or "玩家"
+                text = str(ev_data.get("text") or ev_data.get("message") or "")[:80]
+                recent_lines.append(f"  - chat: {sender}: {text}")
+            else:
+                recent_lines.append(f"  - {_format_non_chat_event(ev_name, ev_data)}")
         parts.append("[近期游戏事件]\n" + "\n".join(recent_lines))
     return "\n".join(parts)
 
@@ -265,13 +317,15 @@ def format_avatar_system_instruction(
     base = (
         f"\n# Minecraft 天使化身控制说明 ({bot.display_name} / {bot.astrbot_id})\n"
         "- 你当前正作为一名 Minecraft 游戏内假人实体与玩家共处同一世界。\n"
-        "- 如需执行任何游戏内动作或发言，必须调用唯一工具 `mc_action`，且只能使用下方 `[当前假人已启用能力]` 中列出的能力名与 `args` 参数结构。\n"
-        "- 如需主动获取最新位置、血量、双手物品、快捷栏、背包、环境或周围实体，可调用 `query_avatar_state` 工具。\n"
-        "- `mc_action` 支持两种模式（可在同一次调用中同时提供）：\n"
-        "  1. `actions`：立即整批投递给模组任务队列的动作列表（预输入），每项包含 `action`、`args`，可选 MC `gameTime` tick 级的 `start_time` / `end_time`（0 表示不限）。\n"
-        "  2. `schedule`：插件侧定时任务列表，支持相对延时 `delay_sec` 或绝对 Unix 秒级时间戳 `at_sec`，单条定时项也支持嵌套 `actions` 列表。\n"
-        f"- 时间窗口上限：插件侧定时任务的相对延时与绝对时间偏移均不得超过 {max_window_sec} 秒。\n"
-        "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因），据此调整下一步决策；不需要行动时可不调用工具。\n"
+        "- 如需执行任何游戏内动作或发言，必须调用唯一工具 `mc_action`，且只能使用下方 `[当前假人已启用能力]` 中列出的能力名与参数。\n"
+        "- **快速响应原则（重要）**：\n"
+        "  - 遇到普通打招呼、闲聊或当前上下文已有答案的问题，请**直接调用一次 `mc_action(actions=[{\"action\":\"say\",...}])` 回复**，不要先调用 `query_avatar_state` 查周围实体或背包。\n"
+        "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
+        "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"
+        "- `mc_action` 支持 `actions`（立即投递给模组任务队列，可选 `start_time`/`end_time` tick）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
+        f"{max_window_sec} 秒）。\n"
+        "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因）；不需要行动时可不调用工具。\n"
+        "- 调用完 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
     )
     if capabilities_text:
         return f"{base}\n{capabilities_text}\n"

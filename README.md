@@ -2,7 +2,7 @@
 
 为 Minecraft **26.1.2（NeoForge）** 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件（`astrbot_plugin_angel_avatar`），负责维护与模组间的 WebSocket 长连接、接收游戏状态/事件、接入 AstrBot 人格与「天使之魂」（`astrbot_plugin_angel_memory`）长期记忆体系，并通过统一的 `mc_action` 与 `query_avatar_state` 工具完成动作下发与状态查询。
 
-> **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge）**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
+> **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
 >
 > **AI 辅助开发声明**：本项目代码与文档在人工架构设计、审查与测试把关下，大量借助 AI 编程助手（LLM）辅助生成与迭代，请按需审阅后再用于生产环境。
 
@@ -23,7 +23,7 @@
    - **冲突隔离**：使用 `MessageType.OTHER_MESSAGE`（避开天使之心的 `GROUP_MESSAGE | PRIVATE_MESSAGE` 群聊监听），并在处理链 `StarRequestSubStage` 阶段自动将 `astrbot_plugin_angel_heart` 从本合成事件的 `plugins_name` 列表中剔除，防止天使之心的防抖扣押、账本重写或长文转图拦截影响假人控制，从而实现与天使之心安全共存。
 4. **33 项动态能力集 + 本地自主本能层 + 统一动作/查询工具**
    - 注册 `mc_action`（动作任务队列）与 `query_avatar_state`（按需主动查询）两个工具，不硬编码动作白名单，按 `astrbot_id` 动态缓存模组上报的 `state_report(kind="capabilities")` 并写入 `system_prompt` 命中前缀缓存。
-   - 配套纯服务端模组支持 **Fox Model Loader（YSM 3D 模型）→ 2D 皮肤 → 内置皮肤**三级降级，内置 **3D A\* 寻路**、**坐船钓鱼**、**自适应放风筝/跳劈**、**低血量零延迟保命反射**以及 `telemetry.yml` 空闲退避降级，软兼容 TPA Anywhere、WarpUtils、Curios API 等生态模组。
+   - 配套轻量化双端模组（客户端与服务端均需安装）支持 **Fox Model Loader（YSM 3D 模型）→ 2D 皮肤 → 内置皮肤**三级降级，内置 **3D A\* 寻路**、**坐船钓鱼**、**自适应放风筝/跳劈**、**低血量零延迟保命反射**以及 `telemetry.yml` 空闲退避降级，软兼容 TPA Anywhere、WarpUtils、Curios API 等生态模组。
    - **任务队列与运行态感知**：通过 `type="action"`（`s2c`）直接下发 `{"tasks": [...]}` 队列（含 `action`、`args`、可选 MC tick `start_time`/`end_time`），并消费模组集中上报的 `state_report(kind="runtime")`（`running`/`queued`/`done`/`cooldowns`）回灌给 LLM。
    - 支持 **`schedule`**：插件侧相对延时（`delay_sec`）与绝对时间戳（`at_sec`，Unix 秒）定时投递，受 `action_time_window_sec`（可配置，默认 `60` 秒）强制校验。
 5. **QQ / IM 跨端状态查询与可选远程动作（带安全白名单）**
@@ -58,7 +58,7 @@ pip install -r requirements.txt
 | `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作 |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |
 | `available_astrbot_bots` | `[]` | 只读对照 JSON，实时展示检测到的可用机器人及其当前生效的 `astrbot_id` |
-| `bots` | `[]` | 假人实例绑定列表（唯一事实源），可修改 `astrbot_id`、绑定人格与启停状态 |
+| `bots` | `[]` | 假人实例绑定列表（服务器与插件全局唯一 `astrbot_id`，注意：**与假人背包绑定，随意切换会丢失物品**） |
 
 ### 3. AstrBot 全局会话白名单注意
 

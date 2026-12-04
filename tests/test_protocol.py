@@ -9,8 +9,10 @@ from bridge.protocol import (
     build_auth_result,
     check_protocol_range,
     extract_astrbot_id,
+    generate_ws_token,
     make_envelope,
     parse_envelope,
+    validate_port,
     verify_token,
 )
 
@@ -52,6 +54,26 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(verify_token("abc", ""))
         self.assertFalse(verify_token("abc", "abd"))
         self.assertTrue(verify_token("abc123", "abc123"))
+
+    def test_generate_token_and_validate_port(self) -> None:
+        t1 = generate_ws_token()
+        t2 = generate_ws_token()
+        self.assertGreaterEqual(len(t1), 24)
+        self.assertNotEqual(t1, t2)
+
+        self.assertEqual(validate_port(6199), (6199, None))
+        self.assertEqual(validate_port("8080"), (8080, None))
+        self.assertEqual(validate_port(""), (6199, None))
+        self.assertEqual(validate_port(None), (6199, None))
+        p_low, err_low = validate_port(1023)
+        self.assertEqual(p_low, 6199)
+        self.assertIsNotNone(err_low)
+        p_high, err_high = validate_port(70000)
+        self.assertEqual(p_high, 6199)
+        self.assertIsNotNone(err_high)
+        p_bool, err_bool = validate_port(True)
+        self.assertEqual(p_bool, 6199)
+        self.assertIsNotNone(err_bool)
 
     def test_protocol_range_and_auth_result(self) -> None:
         self.assertEqual(check_protocol_range({"protocol_min": 1, "protocol_max": 2}), (True, ""))

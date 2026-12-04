@@ -14,7 +14,14 @@ from astrbot.core.agent.message import TextPart
 
 from .bridge.action_dispatcher import ActionDispatcher
 from .bridge.instance_registry import InstanceRegistry
-from .bridge.protocol import DIR_S2C, MSG_ACTION, Envelope, make_envelope
+from .bridge.protocol import (
+    DIR_S2C,
+    MSG_ACTION,
+    Envelope,
+    generate_ws_token,
+    make_envelope,
+    validate_port,
+)
 from .bridge.ws_server import BridgeWebSocketServer
 from .core.action_tool import McActionTool
 from .core.context_builder import (
@@ -30,6 +37,7 @@ from .core.event_factory import (
     discover_available_astrbot_bots,
     sync_bot_persona,
 )
+from .core.event_scheduler import BotEventScheduler
 from .core.query_tool import QueryAvatarStateTool
 
 ANGEL_HEART_PLUGIN_NAME = "astrbot_plugin_angel_heart"
@@ -63,10 +71,14 @@ class AngelAvatarPlugin(Star):
         self.config = config if isinstance(config, dict) else {}
         self.registry = InstanceRegistry()
         self.dispatcher = ActionDispatcher(self.registry, logger)
+        self.event_scheduler = BotEventScheduler()
         self._ws_server: BridgeWebSocketServer | None = None
         self._ws_host: str = ""
         self._ws_port: int = 0
         self._sync_lock = asyncio.Lock()
+
+        # 首次启动若 ws_token 为空，自动生成高强度随机 Token 并持久化
+        self._ensure_ws_token()
 
         # 先按现有配置建好本地注册表，避免启动早期请求找不到条目
         self.registry.sync_from_config(self.config, discovered_bots=[])
@@ -81,6 +93,26 @@ class AngelAvatarPlugin(Star):
             allow_im_query=lambda ev: can_im_query(ev, self.config),
         )
         self.context.add_llm_tools(self._mc_action_tool, self._query_state_tool)
+
+        # 注册独立配置页 WebUI API 路由
+        try:
+            from .web_api import register_all_routes
+
+            register_all_routes(self.context, self)
+            logger.info("[angel_avatar] 已注册独立配置页 WebUI API 路由")
+        except Exception as exc:
+            logger.warning(f"[angel_avatar] WebUI API 路由注册失败（不影响核心功能）: {exc}")
+
+    def _ensure_ws_token(self) -> bool:
+        """确保 ws_token 非空；为空时自动随机生成并写回配置。"""
+        token = str(self.config.get("ws_token") or "").strip()
+        if not token:
+            new_token = generate_ws_token()
+            self.config["ws_token"] = new_token
+            self._save_config_if_supported()
+            logger.info("[angel_avatar] 检测到 ws_token 为空，已自动生成随机鉴权 Token 并写入配置。")
+            return True
+        return False
 
     def _get_action_window_sec(self) -> float:
         raw = self.config.get("action_time_window_sec", 60)
@@ -153,13 +185,14 @@ class AngelAvatarPlugin(Star):
 
     async def _ensure_ws_server(self) -> None:
         host = str(self.config.get("ws_host") or "0.0.0.0").strip() or "0.0.0.0"
-        port = int(self.config.get("ws_port") or 6199)
-        token = str(self.config.get("ws_token") or "").strip()
+        port, port_err = validate_port(self.config.get("ws_port", 6199))
+        if port_err:
+            logger.warning(f"[angel_avatar] {port_err}")
+            self.config["ws_port"] = port
+            self._save_config_if_supported()
 
-        if not token:
-            logger.warning(
-                "[angel_avatar] ws_token 为空：WS 服务仍将监听端口等待配置，但所有模组首帧 auth 将被拒绝。"
-            )
+        self._ensure_ws_token()
+        token = str(self.config.get("ws_token") or "").strip()
 
         if self._ws_server is not None:
             if host == self._ws_host and port == self._ws_port:
@@ -205,6 +238,7 @@ class AngelAvatarPlugin(Star):
             self.registry.sync_from_config(self.config, discovered_bots=[])
 
     async def terminate(self) -> None:
+        self.event_scheduler.shutdown()
         await self.dispatcher.shutdown()
         if self._ws_server is not None:
             await self._ws_server.close()
@@ -267,21 +301,48 @@ class AngelAvatarPlugin(Star):
         ):
             return
 
-        try:
-            await sync_bot_persona(self.context, bot)
-        except Exception as exc:
-            logger.debug(f"[angel_avatar] 同步假人 {astrbot_id} 人格失败（继续使用默认）: {exc}")
+        async def _dispatch_to_pipeline() -> None:
+            latest_bot = self.registry.get_bot(astrbot_id)
+            if latest_bot is None or not latest_bot.enabled:
+                return
+            try:
+                await sync_bot_persona(self.context, latest_bot)
+            except Exception as exc:
+                logger.debug(f"[angel_avatar] 同步假人 {astrbot_id} 人格失败（继续使用默认）: {exc}")
 
-        event = create_synthetic_event(
-            bot=bot,
-            parsed=parsed,
-            envelope=envelope,
-            snapshot=snapshot,
-            bypass_angelheart=bool(self.config.get("bypass_angelheart", True)),
-            forward_reply_as_say=bool(self.config.get("forward_llm_reply_as_say", False)),
-            say_callback=self._send_say_from_event,
+            latest_snapshot = self.registry.get_snapshot(astrbot_id)
+            event = create_synthetic_event(
+                bot=latest_bot,
+                parsed=parsed,
+                envelope=envelope,
+                snapshot=latest_snapshot,
+                bypass_angelheart=bool(self.config.get("bypass_angelheart", True)),
+                forward_reply_as_say=bool(self.config.get("forward_llm_reply_as_say", False)),
+                say_callback=self._send_say_from_event,
+            )
+            self.context.get_event_queue().put_nowait(event)
+
+        action = await self.event_scheduler.enqueue(
+            astrbot_id,
+            parsed.event_name,
+            _dispatch_to_pipeline,
         )
-        self.context.get_event_queue().put_nowait(event)
+        if action != "dispatched":
+            logger.debug(
+                f"[angel_avatar] 假人 {astrbot_id} 事件 {parsed.event_name} 调度结果: {action} "
+                f"(待处理={self.event_scheduler.pending_count(astrbot_id)})"
+            )
+
+    @filter.after_message_sent(priority=10)
+    async def on_avatar_after_message_sent(self, event: AstrMessageEvent) -> None:
+        """假人单回合管线完成后立即释放调度槽位，放出高优先级待处理事件。"""
+        if not isinstance(event, AngelAvatarEvent) and event.get_platform_name() != PLATFORM_NAME:
+            return
+        astrbot_id = str(
+            event.get_extra("angelavatar_bot_id") or event.get_session_id() or ""
+        ).strip()
+        if astrbot_id:
+            await self.event_scheduler.on_turn_finished(astrbot_id)
 
     @filter.event_message_type(filter.EventMessageType.OTHER_MESSAGE, priority=999)
     async def on_avatar_other_message(self, event: AstrMessageEvent) -> None:

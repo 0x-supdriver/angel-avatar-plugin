@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections import deque
@@ -124,12 +125,36 @@ class WorldSnapshot:
             {"event": event_name, "data": dict(data), "ts": self.updated_at}
         )
 
+    @staticmethod
+    def _format_compact_params(params: dict[str, Any]) -> str:
+        """将 JSON Schema 参数压缩为紧凑签名，显著降低 LLM system_prompt token 占用。"""
+        props = params.get("properties")
+        if not isinstance(props, dict):
+            return json.dumps(params, ensure_ascii=False, separators=(",", ":"))
+        if not props:
+            return ""
+        required = set(params.get("required") or []) if isinstance(params.get("required"), list) else set()
+        parts: list[str] = []
+        for pname, pspec in props.items():
+            if not isinstance(pspec, dict):
+                parts.append(str(pname))
+                continue
+            ptype = str(pspec.get("type") or "any")
+            mark = "*" if pname in required else "?"
+            enum_vals = pspec.get("enum")
+            if isinstance(enum_vals, list) and enum_vals:
+                type_str = "|".join(str(v) for v in enum_vals[:8])
+                parts.append(f"{pname}{mark}:{ptype}[{type_str}]")
+            else:
+                parts.append(f"{pname}{mark}:{ptype}")
+        return ", ".join(parts)
+
     def format_capabilities_prompt(self) -> str:
-        """将模组上报的当前假人已启用能力清单格式化为紧凑 LLM 提示文本。"""
+        """将模组上报的当前假人已启用能力清单格式化为超紧凑 LLM 提示文本（保留全部参数名与类型）。"""
         if not self.capabilities:
             return "[当前可用能力] 模组尚未上报 capabilities，请等待连接同步后再下发复杂动作。"
 
-        lines = ["[当前假人已启用能力（仅允许调用以下能力及参数结构）]"]
+        lines = ["[当前假人已启用能力（*为必填参数，仅允许调用以下能力）]"]
         for cap in self.capabilities:
             name = str(cap.get("name") or "").strip()
             if not name:
@@ -137,11 +162,12 @@ class WorldSnapshot:
             channel = str(cap.get("channel") or "").strip()
             desc = str(cap.get("description") or "").strip()
             params = cap.get("parameters")
-            header = f"- {name}" + (f" [{channel}]" if channel else "")
+            sig = self._format_compact_params(params) if isinstance(params, dict) else ""
+            header = f"- {name}({sig})" if sig else f"- {name}()"
+            if channel:
+                header += f" [{channel}]"
             if desc:
                 header += f": {desc}"
-            if isinstance(params, dict):
-                header += f" | parameters={json.dumps(params, ensure_ascii=False, separators=(',', ':'))}"
             lines.append(header)
         return "\n".join(lines)
 
@@ -319,12 +345,35 @@ class LiveConnection:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+MC_ID_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,16}$")
+
+
+def validate_mc_id(value: Any) -> tuple[bool, str]:
+    """校验假人 ID 是否符合 Minecraft Java 版玩家 ID 规范（3~16 位英文字母/数字/下划线）。"""
+    if not isinstance(value, str):
+        return False, "必须为字符串"
+    s = value.strip()
+    if not s:
+        return False, "不能为空"
+    if not (3 <= len(s) <= 16):
+        return False, f"长度需为 3~16 个字符（当前 {len(s)} 位）"
+    if not MC_ID_PATTERN.match(s):
+        return False, "仅允许英文字母 (A-Z, a-z)、数字 (0-9) 和下划线 (_)，不能包含中文、空格或特殊字符"
+    return True, ""
+
+
 def generate_default_astrbot_id(seed_name: str = "") -> str:
-    """为假人配置生成默认唯一 astrbot_id（用户可在面板自行修改）。"""
-    clean = "".join(ch.lower() if ch.isalnum() else "_" for ch in (seed_name or "").strip())
-    clean = "_".join(part for part in clean.split("_") if part)[:16]
+    """为假人配置生成符合 Minecraft 规范（3~16 位 ASCII 字母/数字/下划线）的默认唯一 ID。"""
+    clean = "".join(
+        ch.lower() if (ch.isascii() and ch.isalnum()) else "_"
+        for ch in (seed_name or "").strip()
+    )
+    clean = "_".join(part for part in clean.split("_") if part)[:5].strip("_")
+    if clean:
+        suffix = uuid.uuid4().hex[:6]
+        return f"bot_{clean}_{suffix}"[:16]
     suffix = uuid.uuid4().hex[:8]
-    return f"bot_{clean}_{suffix}" if clean else f"bot_{suffix}"
+    return f"bot_{suffix}"
 
 
 class InstanceRegistry:
@@ -371,7 +420,8 @@ class InstanceRegistry:
             display_name = str(entry.get("display_name") or persona_id).strip() or persona_id
             astrbot_ref = str(entry.get("astrbot_ref") or f"persona:{persona_id}").strip()
             aid = str(entry.get("astrbot_id") or "").strip()
-            if not aid or aid in used_ids:
+            aid_ok, _ = validate_mc_id(aid)
+            if not aid_ok or aid in used_ids:
                 aid = generate_default_astrbot_id(persona_id)
                 while aid in used_ids:
                     aid = generate_default_astrbot_id(persona_id)

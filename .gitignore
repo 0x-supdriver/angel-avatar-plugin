@@ -19,5 +19,7 @@ dist/
 .vscode/
 .DS_Store
 
-# 项目级提示词（仅本地保留，不上传 GitHub）
+# 项目级提示词与本地联调接力文档（仅本地保留，不上传 GitHub）
 .agy-prompt
+MOD_SYNC_NOTES.md
+HANDOFF.md

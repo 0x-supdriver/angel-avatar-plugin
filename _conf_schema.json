@@ -9,30 +9,20 @@
     "description": "WS 端口",
     "type": "int",
     "default": 6199,
-    "slider": {
-      "min": 1024,
-      "max": 65535,
-      "step": 1
-    },
-    "hint": "默认 6199（根路径 /），需与模组配置 astrbot_url 端口保持一致。"
+    "hint": "有效范围 1024~65535，默认 6199（根路径 /），需与模组配置 astrbot_url 端口保持一致。"
   },
   "ws_token": {
     "description": "鉴权 Token",
     "type": "string",
     "default": "",
     "secret": true,
-    "hint": "模组在首帧 auth payload 中携带的 token。为确保安全，留空时将拒绝所有模组连接。"
+    "hint": "首次启动由插件自动随机生成并保存，支持手动修改；也可在左侧「天使化身」独立配置页一键复制或重新随机更换。"
   },
   "action_time_window_sec": {
     "description": "动作定时任务时间窗口上限（秒）",
     "type": "int",
     "default": 60,
-    "slider": {
-      "min": 5,
-      "max": 3600,
-      "step": 5
-    },
-    "hint": "限制 mc_action 工具下发的相对延时、绝对时间戳及动作链总等待时长上限，默认 60 秒。"
+    "hint": "限制 mc_action 工具下发的相对延时与绝对时间偏移上限（正整数，默认 60 秒）。"
   },
   "event_rate_limit_sec": {
     "description": "普通事件触发最小间隔（秒）",
@@ -99,32 +89,32 @@
     "description": "自动发现 AstrBot 可用机器人/人格并生成默认 ID",
     "type": "bool",
     "default": true,
-    "hint": "启动时自动读取 AstrBot 中可用的机器人/人格，并在下方 bots 列表中补全缺失条目及默认 astrbot_id（已存在条目不会被覆盖）。"
+    "hint": "启动时自动读取 AstrBot 中可用的机器人/人格，并在下方假人列表中补全缺失条目及默认 astrbot_id（已存在条目不会被覆盖）。"
   },
   "available_astrbot_bots": {
-    "description": "AstrBot 可用机器人与唯一 ID 对照表（自动刷新）",
+    "description": "可用机器人与全局唯一 ID 对照表（推荐在左侧「天使化身」独立页查看）",
     "type": "text",
     "default": "[]",
     "editor_mode": true,
     "editor_language": "json",
     "editor_theme": "vs-dark",
-    "hint": "此处自动输出插件在 AstrBot 中检测到的可用机器人/人格及当前生效的 astrbot_id。如需调整 ID，请在下方「假人实例绑定列表」修改并保存。"
+    "hint": "此处自动输出插件检测到的可用人格及当前生效的全局唯一 astrbot_id；如需更宽敞的表格视图与一键复制，请直接打开左侧导航栏「天使化身」独立配置页。"
   },
   "bots": {
-    "description": "假人实例绑定列表（astrbot_id 为插件与模组唯一事实源）",
+    "description": "假人实例绑定列表（服务器和插件全局唯一 ID）",
     "type": "template_list",
     "default": [],
-    "hint": "每一项代表一个允许接入的假人实例。astrbot_id 默认由插件生成并允许自行修改；修改后请同步模组配置中的 astrbot_id。",
+    "hint": "每一项代表一个允许接入的假人实例。astrbot_id 默认由插件生成并在 MC 服务器与插件中全局唯一；注意：该 ID 与假人背包绑定，投入使用后切勿随意修改或切换，否则会丢失物品！修改后请同步模组配置中的 astrbot_id。",
     "templates": {
       "bot": {
         "name": "假人实例",
-        "hint": "绑定 AstrBot 人格与唯一 astrbot_id",
+        "hint": "绑定 AstrBot 人格与服务器/插件全局唯一 astrbot_id",
         "items": {
           "astrbot_id": {
-            "description": "AstrBot 实例 ID（唯一事实源）",
+            "description": "AstrBot 实例 ID（服务器与插件全局唯一）",
             "type": "string",
             "default": "",
-            "hint": "插件与模组双方唯一识别标识，留空时将由插件自动生成。"
+            "hint": "MC 服务器与 AstrBot 插件共用的全局唯一标识，须符合 MC 玩家 ID 规范（3~16 位英文字母、数字或下划线，不能含中文），留空将自动生成。警告：该 ID 与假人背包绑定，随意切换会丢失物品！"
           },
           "display_name": {
             "description": "显示名称",
