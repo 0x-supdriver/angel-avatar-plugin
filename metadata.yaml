@@ -28,7 +28,7 @@ desc: |
   > 调试提示：在任意聊天窗口发送 `/avatar` 即可查看当前已配置的假人列表与在线状态。
 version: 1.0.0-beta
 author: 0x-supdriver
-repo: https://github.com/0x-supdriver/angel-avatar-plugin
+repo: https://github.com/0x-supdriver/astrbot_plugin_angel_avatar
 astrbot_version: ">=4.24,<5"
 category: 工具
 tags: [minecraft, neoforge, avatar, ai, angel]

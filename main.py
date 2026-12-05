@@ -61,7 +61,7 @@ def _plugin_version() -> str:
     "0x-supdriver",
     "把 Minecraft 假人接入 AstrBot 人格与记忆系统（兼容天使之魂，隔离天使之心）",
     _plugin_version(),
-    "https://github.com/0x-supdriver/angel-avatar-plugin",
+    "https://github.com/0x-supdriver/astrbot_plugin_angel_avatar",
 )
 class AngelAvatarPlugin(Star):
     """天使化身 AstrBot 桥接插件。"""
