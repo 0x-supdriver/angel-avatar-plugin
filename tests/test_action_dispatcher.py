@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import logging
 import time
 import unittest
 
@@ -12,6 +11,13 @@ from bridge.action_dispatcher import (
     validate_action_payload,
 )
 from bridge.instance_registry import InstanceRegistry, LiveConnection
+
+
+class _DummyLogger:
+    def debug(self, *_args, **_kwargs) -> None: ...
+    def info(self, *_args, **_kwargs) -> None: ...
+    def warning(self, *_args, **_kwargs) -> None: ...
+    def error(self, *_args, **_kwargs) -> None: ...
 
 
 class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
@@ -31,7 +37,7 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
                 ],
             }
         )
-        self.dispatcher = ActionDispatcher(self.registry, logging.getLogger("test"))
+        self.dispatcher = ActionDispatcher(self.registry, _DummyLogger())
 
     async def asyncTearDown(self) -> None:
         await self.dispatcher.shutdown()
