@@ -1,31 +1,7 @@
 name: astrbot_plugin_angel_avatar
 display_name: 天使化身
 short_desc: "Minecraft（26.1.2 NeoForge）天使化身模组桥接插件：支持独立运行（原生人格与短期记忆），推荐搭配「天使之魂」以获得完整的跨世界长期记忆能力。"
-desc: |
-  ## 天使化身（Angel Avatar 桥接插件）
-
-  将你的 AstrBot AI 人格带入 Minecraft 世界！本插件为轻量化双端模组「天使化身（`angelavatar`，**客户端与服务端均需安装**）」的配套桥接端，通过 WebSocket 长连接把游戏内的聊天、事件与世界状态接入 AstrBot 主管线。**插件本身可独立运行**（具备完整的游戏感知、动作控制、AstrBot 原生人格与短期记忆），**推荐搭配「天使之魂（`astrbot_plugin_angel_memory`）」使用，以获得完整的跨群/跨世界长期记忆与笔记能力。**
-
-  > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，双端安装）** 配套模组，AstrBot 版本要求 `>=4.24,<5`。
-  >
-  > **AI 辅助开发声明**：本插件代码与文档由作者主导架构与审查，并借助 AI 编程助手辅助生成。
-
-  ### 配套模组与插件核心特色
-  - **跨平台同一人格“真·替身”**：走 AstrBot 主事件管道，天然兼容「天使之魂（`astrbot_plugin_angel_memory`）」长期记忆与笔记系统，同时自动隔离「天使之心（`astrbot_plugin_angel_heart`）」避免冲突；模组支持 **Fox Model Loader（YSM 3D 模型）→ 指定 2D 皮肤 → 内置皮肤** 三级自动降级。
-  - **33 项动态能力 + 本地自主本能层（拒绝 LLM 微操）**：模组实时同步已启用能力集（注入系统提示词命中前缀缓存），并内置**后台异步 3D A\* 寻路**（绕墙、低价值方块搭桥/垫脚、悬崖潜行）、**坐船划行与船上钓鱼**、**自适应放风筝与跳劈**，以及**低血量零延迟本地保命反射**（堵洞/垫高/挖三填一），同时软兼容 TPA Anywhere、WarpUtils、Curios API 等主流生存模组。
-  - **极致省 Token 与防污染兜底**：模组侧具备 `telemetry.yml` 限速/防抖/空闲退避与按需 `query`；插件侧状态静默缓存且不落对话历史，内置受击防风暴冷却、视野触发开关与握手限流协商，隔绝游戏数值污染长期记忆。
-  - **QQ / IM 跨端状态查询与可选远程遥控**：支持在 QQ 等 IM 会话中直接询问假人在 MC 里的实时位置、血量、背包或周围环境；同时提供面向主人白名单的可选远程动作下发。
-
-  > **安全提示（远程控制必读）**：跨端远程动作（`cross_platform.enable_im_remote_action`）**默认关闭**，且**强制校验白名单**（白名单为空时一律拒绝）。远程控制具备直接操作游戏内假人的权限，请**仅对可信的本人/管理员私聊开启**，切勿在公开群聊中开放，以免被他人越权操控假人造成游戏物品损失、误触指令或破坏建筑。
-
-  ---
-
-  ### 安装后快速上手（3 步）
-  1. **打开独立配置页**：在 AstrBot 左侧导航栏打开 **「天使化身」** 管理页，复制插件自动生成的 `ws_token`（可自定义修改或一键重新随机生成），并确认假人列表中的全局唯一 `astrbot_id` 与绑定人格。
-  2. **对接 MC 模组**：在 Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）模组配置中填入相同的 `astrbot_url`（如 `ws://127.0.0.1:6199`）、`astrbot_id` 与 `astrbot_token`。
-  3. **白名单检查（重要）**：如果你的 AstrBot 开启了「全局会话白名单（`enable_id_white_list`）」，请将 `astrbot_id` 或完整会话 ID `angelavatar:OtherMessage:<astrbot_id>` 加入白名单。
-
-  > 调试提示：在任意聊天窗口发送 `/avatar` 即可查看当前已配置的假人列表与在线状态。
+desc: "Minecraft（26.1.2 NeoForge）天使化身模组配套桥接插件：通过 WebSocket 长连接将游戏事件与 33 项动态能力接入 AstrBot，支持独立运行（原生人格与短期记忆），推荐搭配「天使之魂」获得完整跨世界长期记忆能力，并支持 QQ/IM 跨端查询与白名单远程动作。"
 version: 1.0.1-beta
 author: 0x-supdriver
 repo: https://github.com/0x-supdriver/astrbot_plugin_angel_avatar
