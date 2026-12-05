@@ -1,6 +1,6 @@
 # 天使化身兼容插件（Angel Avatar Plugin）
 
-为 Minecraft **26.1.2（NeoForge）** 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件（`astrbot_plugin_angel_avatar`），负责维护与模组间的 WebSocket 长连接、接收游戏状态/事件、接入 AstrBot 人格与「天使之魂」（`astrbot_plugin_angel_memory`）长期记忆体系，并通过统一的 `mc_action` 与 `query_avatar_state` 工具完成动作下发与状态查询。
+为 Minecraft **26.1.2（NeoForge）** 模组「天使化身」（`angelavatar`）配套的 AstrBot 插件（`astrbot_plugin_angel_avatar`），负责维护与模组间的 WebSocket 长连接、接收游戏状态/事件，并通过统一的 `mc_action` 与 `query_avatar_state` 工具完成动作下发与状态查询。**本插件可独立运行**（支持 AstrBot 原生人格与 15 分钟短期对话记忆），**推荐搭配「天使之魂」（`astrbot_plugin_angel_memory`）使用，以获得完整的跨群/跨世界长期记忆能力。**
 
 > **支持版本**：当前仅支持 **Minecraft 26.1.2（NeoForge，客户端与服务端均需安装）**，AstrBot 版本要求 `>=4.24,<5`。本仓库仅包含 AstrBot 插件侧实现，不包含 Minecraft 模组（Java/NeoForge）代码。
 >
