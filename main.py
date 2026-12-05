@@ -29,6 +29,7 @@ from .core.context_builder import (
     format_temp_world_context,
     parse_incoming_envelope,
 )
+from .core.context_pruner import prune_avatar_contexts
 from .core.cross_platform import can_im_query, can_im_remote_action
 from .core.event_factory import (
     PLATFORM_NAME,
@@ -52,7 +53,7 @@ def _plugin_version() -> str:
                     return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return "0.1.0"
+    return "1.0.0-beta"
 
 
 @register(
@@ -405,9 +406,30 @@ class AngelAvatarPlugin(Star):
             return
 
         snapshot = self.registry.get_snapshot(astrbot_id)
+        if isinstance(req.contexts, list) and req.contexts:
+            pruned, stats = prune_avatar_contexts(
+                req.contexts,
+                max_turns=int(self.config.get("context_max_turns", 12) or 0),
+                keep_turns=int(self.config.get("context_keep_turns", 6) or 6),
+                chat_ttl_sec=float(self.config.get("context_chat_ttl_sec", 900) or 0),
+                event_ttl_sec=float(self.config.get("context_event_ttl_sec", 180) or 0),
+            )
+            if stats.changed:
+                req.contexts = pruned
+                logger.debug(
+                    f"[angel_avatar] 假人 {astrbot_id} 上下文裁剪: "
+                    f"{stats.turns_before}->{stats.turns_after} 轮 "
+                    f"(过期淘汰={stats.expired_dropped}, 水位淘汰={stats.overflow_dropped})"
+                )
+
         snapshot_text = event.get_extra("angelavatar_snapshot_text")
         if not isinstance(snapshot_text, str) or not snapshot_text.strip():
-            snapshot_text = format_temp_world_context(snapshot, bot)
+            event_ttl = float(self.config.get("context_event_ttl_sec", 180) or 0)
+            snapshot_text = format_temp_world_context(
+                snapshot,
+                bot,
+                recent_event_ttl_sec=event_ttl,
+            )
 
         req.extra_user_content_parts.append(TextPart(text=snapshot_text).mark_as_temp())
         window_sec = int(self._get_action_window_sec())

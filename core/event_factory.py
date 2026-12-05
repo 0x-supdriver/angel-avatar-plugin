@@ -53,8 +53,12 @@ class AngelAvatarEvent(AstrMessageEvent):
         self._say_callback = say_callback
 
     async def send(self, message: MessageChain | None) -> None:
-        """可选地把主模型纯文本回复转为假人游戏内 say，并保持框架发送状态一致性。"""
-        if message is not None and self._forward_reply_as_say and self._say_callback is not None:
+        """将主模型纯文本回复按需转为假人游戏内 say（含 chat 轮次未调用 say 时的兜底转发）。"""
+        already_said = bool(self.get_extra("angelavatar_say_called", False))
+        is_chat_turn = str(self.get_extra("angelavatar_event_name") or "").lower() == "chat"
+        should_forward = self._forward_reply_as_say or (is_chat_turn and not already_said)
+
+        if message is not None and should_forward and self._say_callback is not None:
             text_parts = [
                 comp.text.strip()
                 for comp in (getattr(message, "chain", None) or [])
@@ -63,6 +67,7 @@ class AngelAvatarEvent(AstrMessageEvent):
             if text_parts:
                 bot_id = str(self.get_extra("angelavatar_bot_id") or self.get_session_id() or "")
                 if bot_id:
+                    self.set_extra("angelavatar_say_called", True)
                     await self._say_callback(bot_id, " ".join(text_parts))
         await super().send(message)
 

@@ -106,6 +106,33 @@ def _mc_action_schema() -> dict[str, Any]:
     }
 
 
+def _has_nonempty_say_text(item: dict[str, Any]) -> bool:
+    if str(item.get("action") or "").strip().lower() != "say":
+        return False
+    args = item.get("args")
+    text = args.get("text") if isinstance(args, dict) and "text" in args else item.get("text")
+    return isinstance(text, str) and bool(text.strip())
+
+
+def _contains_say_action(actions: Any, schedule: Any) -> bool:
+    if isinstance(actions, list):
+        for item in actions:
+            if isinstance(item, dict) and _has_nonempty_say_text(item):
+                return True
+    if isinstance(schedule, list):
+        for item in schedule:
+            if not isinstance(item, dict):
+                continue
+            if _has_nonempty_say_text(item):
+                return True
+            sub = item.get("actions")
+            if isinstance(sub, list):
+                for s_item in sub:
+                    if isinstance(s_item, dict) and _has_nonempty_say_text(s_item):
+                        return True
+    return False
+
+
 @dataclass
 class McActionTool(FunctionTool[AstrAgentContext]):
     """唯一负责向 Minecraft 假人下发动作任务队列与定时任务的 LLM 工具。"""
@@ -160,6 +187,12 @@ class McActionTool(FunctionTool[AstrAgentContext]):
                 max_window_sec=window_limit,
                 clear_pending_schedule=bool(kwargs.get("clear_pending_schedule", False)),
             )
+            if (
+                is_mc
+                and result.get("ok")
+                and _contains_say_action(kwargs.get("actions"), kwargs.get("schedule"))
+            ):
+                event.set_extra("angelavatar_say_called", True)
             return json.dumps(result, ensure_ascii=False)
         except ActionValidationError as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)

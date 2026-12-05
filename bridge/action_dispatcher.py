@@ -57,10 +57,16 @@ class ScheduledJob:
     tasks: list[ActionTask]
 
 
+_TASK_ENVELOPE_KEYS = frozenset({"action", "args", "start_time", "end_time"})
+_SCHEDULE_ENVELOPE_KEYS = frozenset({"delay_sec", "at_sec", "actions"})
+
+
 def _coerce_action_task(
     raw: Any,
     index_label: str,
     allowed_actions: set[str] | None = None,
+    *,
+    reserved_keys: frozenset[str] = _TASK_ENVELOPE_KEYS,
 ) -> ActionTask:
     if not isinstance(raw, dict):
         raise ActionValidationError(f"{index_label} 必须为 JSON 对象")
@@ -75,10 +81,15 @@ def _coerce_action_task(
         )
 
     raw_args = raw.get("args")
-    if raw_args is None:
-        raw_args = {}
-    if not isinstance(raw_args, dict):
+    if raw_args is not None and not isinstance(raw_args, dict):
         raise ActionValidationError(f"{index_label}.args 必须为 JSON 对象")
+
+    # 兼容 LLM 将动作参数拍平到顶层的写法（如 {"action":"say","text":"..."}）；显式 args 字段优先
+    normalized_args: dict[str, Any] = {
+        k: v for k, v in raw.items() if k not in reserved_keys
+    }
+    if isinstance(raw_args, dict):
+        normalized_args.update(raw_args)
 
     start_time = raw.get("start_time", 0)
     if not isinstance(start_time, int) or isinstance(start_time, bool) or start_time < 0:
@@ -94,7 +105,7 @@ def _coerce_action_task(
 
     return ActionTask(
         action=action,
-        args=dict(raw_args),
+        args=normalized_args,
         start_time=start_time,
         end_time=end_time,
     )
@@ -173,7 +184,12 @@ def validate_action_payload(
                 ]
             else:
                 job_tasks = [
-                    _coerce_action_task(item, f"schedule[{idx}]", allowed_actions=allowed_actions)
+                    _coerce_action_task(
+                        item,
+                        f"schedule[{idx}]",
+                        allowed_actions=allowed_actions,
+                        reserved_keys=_TASK_ENVELOPE_KEYS | _SCHEDULE_ENVELOPE_KEYS,
+                    )
                 ]
 
             scheduled_jobs.append(ScheduledJob(delay_sec=delay_sec, tasks=job_tasks))

@@ -289,13 +289,27 @@ def build_angelheart_context_json(
     return json.dumps(context_obj, ensure_ascii=False)
 
 
-def format_temp_world_context(snapshot: WorldSnapshot, bot: BotEntry) -> str:
+def format_temp_world_context(
+    snapshot: WorldSnapshot,
+    bot: BotEntry,
+    *,
+    recent_event_ttl_sec: float = 180.0,
+    now_ts: float | None = None,
+) -> str:
     """生成写入 extra_user_content_parts 的临时动态游戏环境与运行态上下文（不含稳定能力集，保护前缀缓存）。"""
     parts = [f"[化身身份] astrbot_id={bot.astrbot_id} 名称={bot.display_name}"]
     parts.append(snapshot.format_compact_summary())
     if snapshot.recent_events:
+        now = now_ts if now_ts is not None else time.time()
         recent_lines = []
         for ev in list(snapshot.recent_events)[-3:]:
+            ev_ts = ev.get("ts")
+            if (
+                recent_event_ttl_sec > 0
+                and isinstance(ev_ts, (int, float))
+                and (now - float(ev_ts)) > recent_event_ttl_sec
+            ):
+                continue
             ev_name = str(ev.get("event") or "event")
             ev_data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
             if ev_name == "chat":
@@ -304,7 +318,8 @@ def format_temp_world_context(snapshot: WorldSnapshot, bot: BotEntry) -> str:
                 recent_lines.append(f"  - chat: {sender}: {text}")
             else:
                 recent_lines.append(f"  - {_format_non_chat_event(ev_name, ev_data)}")
-        parts.append("[近期游戏事件]\n" + "\n".join(recent_lines))
+        if recent_lines:
+            parts.append("[近期游戏事件]\n" + "\n".join(recent_lines))
     return "\n".join(parts)
 
 
@@ -318,14 +333,16 @@ def format_avatar_system_instruction(
         f"\n# Minecraft 天使化身控制说明 ({bot.display_name} / {bot.astrbot_id})\n"
         "- 你当前正作为一名 Minecraft 游戏内假人实体与玩家共处同一世界。\n"
         "- 如需执行任何游戏内动作或发言，必须调用唯一工具 `mc_action`，且只能使用下方 `[当前假人已启用能力]` 中列出的能力名与参数。\n"
+        "- 参数请使用标准嵌套结构（所有能力参数放入 `args` 对象），例如：`mc_action(actions=[{\"action\":\"look_dir\",\"args\":{\"yaw\":90,\"pitch\":0,\"relative\":true}},{\"action\":\"say\",\"args\":{\"text\":\"转好啦！\"}}])`。\n"
         "- **快速响应原则（重要）**：\n"
+        "  - 所有需要让玩家在游戏公屏看到的话（包括动作执行后的简短反馈）**必须**放进 `mc_action` 的 `say` 动作中（可在同一次 `actions` 批次末尾附带 `say`）。\n"
         "  - 遇到普通打招呼、闲聊或当前上下文已有答案的问题，请**直接调用一次 `mc_action(actions=[{\"action\":\"say\",...}])` 回复**，不要先调用 `query_avatar_state` 查周围实体或背包。\n"
         "  - `damage` 受击事件已内联当前血量、饱食、护甲与 8 格内附近实体，**无需再调用 `query_avatar_state`**，请直接用 `mc_action` 做出避险、反击或呼救反应。\n"
         "  - 仅在玩家明确询问背包物品、远处未知目标或当前快照确实缺少关键信息时，才调用 `query_avatar_state`。\n"
         "- `mc_action` 支持 `actions`（立即投递给模组任务队列，可选 `start_time`/`end_time` tick）与 `schedule`（插件侧定时 `delay_sec`/`at_sec`，上限 "
         f"{max_window_sec} 秒）。\n"
         "- 请留意 `[当前游戏状态]` 中的 `动作运行态` 与 `最近完成任务`（如 `failed` 及原因）；不需要行动时可不调用工具。\n"
-        "- 调用完 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
+        "- 调用完包含 `say` 的 `mc_action` 后，最终文本输出只需极简确认（如「已执行」），不要重复复述状态或写长段总结，以尽快结束本回合释放下一条消息。\n"
     )
     if capabilities_text:
         return f"{base}\n{capabilities_text}\n"

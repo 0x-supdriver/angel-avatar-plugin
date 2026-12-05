@@ -42,6 +42,30 @@
     "default": false,
     "hint": "默认关闭（仅静默更新快照，避免玩家频繁进出视野烧 token 及污染记忆）；开启后受普通事件冷却控制。"
   },
+  "context_max_turns": {
+    "description": "假人上下文高水位轮数上限",
+    "type": "int",
+    "default": 12,
+    "hint": "长稳防膨胀开关：当假人对话轮数超过此值时触发批量裁剪（默认 12 轮，0 表示不按轮数上限裁剪）；采用高/低水位迟滞裁剪以保护 LLM 前缀缓存。"
+  },
+  "context_keep_turns": {
+    "description": "假人上下文裁剪后保留轮数",
+    "type": "int",
+    "default": 6,
+    "hint": "触发高水位裁剪后保留的最近轮数（默认 6 轮），避免每轮滑动导致前缀缓存失效。"
+  },
+  "context_chat_ttl_sec": {
+    "description": "游戏聊天历史过期时间（秒）",
+    "type": "int",
+    "default": 900,
+    "hint": "超过该秒数的旧 [MC聊天] 历史轮次将自动淘汰（默认 900 秒=15 分钟，0 表示不按时间淘汰）。"
+  },
+  "context_event_ttl_sec": {
+    "description": "游戏状态事件历史过期时间（秒）",
+    "type": "int",
+    "default": 180,
+    "hint": "受击/死亡/进出/视野等高时效 [MC事件] 超过该秒数自动淘汰（默认 180 秒=3 分钟，0 表示不按时间淘汰），当前血量位置均由实时快照提供。"
+  },
   "cross_platform": {
     "description": "[跨端联动] QQ / IM 跨端查询与远程动作",
     "type": "object",

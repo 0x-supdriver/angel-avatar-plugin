@@ -23,3 +23,7 @@ dist/
 .agy-prompt
 MOD_SYNC_NOTES.md
 HANDOFF.md
+
+# 本地联调数据快照（压测前后对比用，不上传 GitHub）
+snapshots/
+logs/

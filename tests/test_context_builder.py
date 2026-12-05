@@ -181,6 +181,23 @@ class ContextBuilderTests(unittest.TestCase):
         self.assertEqual(self.snapshot.vitals.get("armor"), 6)
         self.assertEqual(len(self.snapshot.nearby_entities), 2)
 
+    def test_stale_recent_events_filtered_out(self) -> None:
+        self.snapshot.recent_events.clear()
+        self.snapshot.recent_events.append(
+            {"event": "damage", "data": {"attacker": "OldZombie", "amount": 2}, "ts": 1000.0}
+        )
+        self.snapshot.recent_events.append(
+            {"event": "chat", "data": {"sender_name": "Dev", "text": "hello now"}, "ts": 1250.0}
+        )
+        text = format_temp_world_context(
+            self.snapshot,
+            self.bot,
+            recent_event_ttl_sec=180.0,
+            now_ts=1300.0,
+        )
+        self.assertNotIn("OldZombie", text)
+        self.assertIn("hello now", text)
+
 
 if __name__ == "__main__":
     unittest.main()

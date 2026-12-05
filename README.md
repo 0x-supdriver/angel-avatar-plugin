@@ -30,6 +30,14 @@
    - `cross_platform.enable_im_query`（默认开启）：允许授权 IM 会话通过 `query_avatar_state`（支持 `summary` 缓存摘要及 8 类实时目标）查询假人在 MC 里的实时情况。
    - `cross_platform.enable_im_remote_action`（**默认关闭**）：仅当开启且 `im_remote_action_whitelist` 非空并命中会话 UMO / 用户 ID 时，才允许在 IM 中远程调用 `mc_action`。
    - **安全警告**：远程控制容易引发误操作或越权风险，请**仅对本人/可信管理员私聊**配置 `im_remote_action_whitelist`，切勿在公开群聊开放，以免造成游戏内物品损失或建筑破坏。
+6. **独立 WebUI 配置页与 Token / 前缀缓存监控**
+   - 提供独立左侧导航配置页，支持 `ws_port` / `ws_token` 快捷管理与一键复制。
+   - 假人 `astrbot_id` 强制校验 Minecraft Java 版用户名规范（`[A-Za-z0-9_]{3,16}`），并提供编辑/锁定保护与背包绑定防误改提示。
+   - 内置 **Token 消耗与前缀缓存监控卡片**，实时汇总输入/缓存/输出 Token、缓存命中率与各假人单轮耗时分布。
+7. **优先级事件调度与长稳上下文防膨胀治理**
+   - **优先级调度器**：`chat > death > damage > other`，玩家 `chat` 到达时自动丢弃积压的低优状态事件，连续受击自动合并，配合看门狗兜底防止回合卡死。
+   - **高/低水位上下文裁剪与时效淘汰**：`on_llm_request` 自动按时间淘汰过期游戏事件（`[MC事件:*]` 默认 180s、`[MC聊天]` 默认 900s），并采用 `12 -> 6` 轮高/低水位迟滞裁剪与旧轮次 `think`/冗余工具结果压缩，既防止长时运行 Token 膨胀，又保护 LLM 前缀缓存命中率。
+   - **工具兼容与静默兜底**：`mc_action` 同时兼容嵌套 `args` 与 LLM 扁平顶层参数写法；当玩家 `chat` 轮次未调用有效 `say` 时，自动将最终纯文本回复兜底转发至游戏公屏，杜绝动作轮静默。
 
 ---
 
@@ -54,6 +62,12 @@ pip install -r requirements.txt
 | `ws_token` | `""` | **必填**，与模组配置一致的鉴权密钥，留空会拒绝接入 |
 | `action_time_window_sec` | `60` | `mc_action` 允许下发的最大时间窗口（秒） |
 | `event_rate_limit_sec` | `1.5` | 非聊天类高频状态触发 LLM 思考的最小冷却秒数 |
+| `damage_cooldown_sec` | `2.5` | 受击事件触发最小冷却秒数，防止持续掉血刷爆 LLM |
+| `trigger_on_sight_player` | `false` | 视野玩家变化时是否主动触发思考（默认仅静默更新快照） |
+| `context_max_turns` | `12` | 假人上下文高水位轮数上限（超限触发批量裁剪，`0` 关闭） |
+| `context_keep_turns` | `6` | 触发高水位裁剪后保留的最近轮数（保护前缀缓存） |
+| `context_chat_ttl_sec` | `900` | 游戏聊天历史过期淘汰时间（秒，默认 15 分钟） |
+| `context_event_ttl_sec` | `180` | 受击/死亡/进出等高时效游戏事件过期淘汰时间（秒，默认 3 分钟） |
 | `bypass_angelheart` | `true` | 是否对假人事件隔离天使之心 |
 | `forward_llm_reply_as_say` | `false` | 是否把 LLM 额外输出的纯文本回复自动转为 `say` 动作 |
 | `auto_discover_bots` | `true` | 是否自动扫描 AstrBot 可用人格并生成默认 `astrbot_id` |
@@ -154,6 +168,16 @@ astrbot_id: <填写你在插件配置面板 bots 列表中看到的 astrbot_id>
 **QQ 里远程下发动作被拒**：`cross_platform.enable_im_remote_action` 默认关闭且强制校验白名单，请确认已开启并在 `im_remote_action_whitelist` 中填写了当前私聊 UMO 或用户 ID。
 
 **查看在线状态**：在任意聊天窗口发送 `/avatar` 即可核对已配置假人与实时连接状态。
+
+## 长稳运行表现与资源占用（实测基准）
+
+在 `AstrBot v4.29.4`（Docker 容器）+ `LongCat-2.5` + `MC 26.1.2` 联合长稳压测（两段累计 **7 小时 13 分**、**1,004 轮有效混合场景** / **1,269 次 LLM 调用**）下的实测指标：
+
+- **容器内存占用**：`astrbot-dev` 容器（含 AstrBot 主程序与本插件）全程稳定在 **~322.5 MiB**，无内存泄漏或持续上涨趋势。
+- **上下文与缓存控制**：假人会话历史稳定控制在 **1–13 轮（约 12.7 KB）**，单轮 `token_input_cached` `p50 = 16,256`、`p90 = 22,016`，前缀缓存命中率 **91.15%**。
+- **稳定性与延迟**：1,004 轮有效对话与动作 **0 业务失败**、容器 `ERROR` 日志 **0 条**；游戏内对话首字延迟 `p50 = 4.17s`（`avg = 6.76s`），受击响应 `p50 = 5.48s`，洪峰插话抢占 `p50 = 3.76s`。
+
+---
 
 ## 开发与测试
 

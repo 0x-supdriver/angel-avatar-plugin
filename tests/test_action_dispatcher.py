@@ -228,6 +228,35 @@ class ActionDispatcherTests(unittest.IsolatedAsyncioTestCase):
                 params={"radius": 50.0},
             )
 
+    def test_flattened_and_nested_args_equivalence(self) -> None:
+        flat_tasks, flat_jobs = validate_action_payload(
+            actions=[
+                {"action": "look_dir", "yaw": 90, "pitch": 0, "relative": True, "start_time": 100},
+                {"action": "say", "text": "你好！"},
+            ],
+            schedule=[{"delay_sec": 2.0, "action": "say", "text": "稍后再见"}],
+            max_window_sec=60.0,
+            allowed_actions={"look_dir", "say"},
+        )
+        nested_tasks, nested_jobs = validate_action_payload(
+            actions=[
+                {"action": "look_dir", "args": {"yaw": 90, "pitch": 0, "relative": True}, "start_time": 100},
+                {"action": "say", "args": {"text": "你好！"}},
+            ],
+            schedule=[{"delay_sec": 2.0, "action": "say", "args": {"text": "稍后再见"}}],
+            max_window_sec=60.0,
+            allowed_actions={"look_dir", "say"},
+        )
+        self.assertEqual(
+            [t.to_task_dict() for t in flat_tasks],
+            [t.to_task_dict() for t in nested_tasks],
+        )
+        self.assertEqual(
+            [t.to_task_dict() for t in flat_jobs[0].tasks],
+            [t.to_task_dict() for t in nested_jobs[0].tasks],
+        )
+        self.assertNotIn("delay_sec", flat_jobs[0].tasks[0].args)
+
 
 if __name__ == "__main__":
     unittest.main()
