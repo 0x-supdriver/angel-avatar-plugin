@@ -26,7 +26,7 @@ desc: |
   3. **白名单检查（重要）**：如果你的 AstrBot 开启了「全局会话白名单（`enable_id_white_list`）」，请将 `astrbot_id` 或完整会话 ID `angelavatar:OtherMessage:<astrbot_id>` 加入白名单。
 
   > 调试提示：在任意聊天窗口发送 `/avatar` 即可查看当前已配置的假人列表与在线状态。
-version: 1.0.0-beta
+version: 1.0.1-beta
 author: 0x-supdriver
 repo: https://github.com/0x-supdriver/astrbot_plugin_angel_avatar
 astrbot_version: ">=4.24,<5"

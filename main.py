@@ -53,7 +53,7 @@ def _plugin_version() -> str:
                     return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return "1.0.0-beta"
+    return "1.0.1-beta"
 
 
 @register(
